@@ -147,6 +147,8 @@ test('the deletion trigger removes claims on a departed player or naming them as
   } } });
   await h.exports.roomEmptied(h.snapshot({ real: 'Bob' }), { params: { gameId: 'room', userId: 'bob' } });
   assert.deepEqual(h.data.games.room.claims, { dan: { leader: 'alice', by: 'bob' } });
+  // A delayed or repeated event after Bob is back keeps a new claim on him.
+  await h.ref('games/room').update({ 'users/bob': { real: 'Bob' }, 'claims/bob': { leader: 'cara', by: 'alice' } });
   const before = structuredClone(h.data.games.room);
   await h.exports.roomEmptied(h.snapshot({ real: 'Bob' }), { params: { gameId: 'room', userId: 'bob' } });
   assert.deepEqual(h.data.games.room, before);
