@@ -103,6 +103,21 @@ test('departure transactions normalize the latest history without overwriting a 
   });
 });
 
+test('leaving takes the claims on the leaver and naming them as leader, but not a claim made since', async () => {
+  const { writeLeave } = await import('../public/captures.js');
+  const known = {
+    bob: { leader: 'alice', by: 'bob' },
+    cara: { leader: 'bob', by: 'alice' },
+    dan: { leader: 'bob', by: 'alice' },
+    eve: { leader: 'alice', by: 'bob' }
+  };
+  // Since Bob's page last heard, Dan's claim was replaced with one naming another leader.
+  const latest = { ...known, dan: { leader: 'alice', by: 'cara' } };
+  const h = harness({ games: { room: { locked: true, users: users(['alice', 'bob', 'cara', 'dan', 'eve']), claims: latest } } });
+  await writeLeave(h.ref('games/room'), {}, 'bob', { 'users/bob': null }, known);
+  assert.deepEqual(h.data.games.room.claims, { dan: { leader: 'alice', by: 'cara' }, eve: { leader: 'alice', by: 'bob' } });
+});
+
 test('Undo skips departed history in older rooms and handles a departed release target', async () => {
   const { releasePlan } = await import('../public/captures.js');
   const captures = {

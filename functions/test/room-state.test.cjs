@@ -139,6 +139,19 @@ test('the deletion trigger frees a departed leader\'s followers and normalizes a
   assert.deepEqual(h.data.games.room.captures, { alice: { leader: 'cara', via: 'alice' } });
 });
 
+test('the deletion trigger removes claims on a departed player or naming them as leader', async () => {
+  const h = harness({ games: { room: {
+    state: 'waiting', locked: true,
+    users: { alice: { real: 'Alice' }, cara: { real: 'Cara' }, dan: { real: 'Dan' } },
+    claims: { bob: { leader: 'alice', by: 'bob' }, cara: { leader: 'bob', by: 'alice' }, dan: { leader: 'alice', by: 'bob' } }
+  } } });
+  await h.exports.roomEmptied(h.snapshot({ real: 'Bob' }), { params: { gameId: 'room', userId: 'bob' } });
+  assert.deepEqual(h.data.games.room.claims, { dan: { leader: 'alice', by: 'bob' } });
+  const before = structuredClone(h.data.games.room);
+  await h.exports.roomEmptied(h.snapshot({ real: 'Bob' }), { params: { gameId: 'room', userId: 'bob' } });
+  assert.deepEqual(h.data.games.room, before);
+});
+
 test('a departure with valid captures avoids a whole-room transaction', async () => {
   let ref;
   let transactions = 0;

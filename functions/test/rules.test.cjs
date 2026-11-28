@@ -404,6 +404,30 @@ test('leaving or removing an intermediary keeps nested Undo writes valid without
   }));
 });
 
+test('a player who leaves or is removed takes their claims with them', async () => {
+  const { writeLeave, writeRemoval } = await import('../../public/captures.js');
+  await Promise.all(['leave', 'remove'].map(async action => {
+    const id = `claim-${action}`;
+    await seed(id, {
+      locked: true,
+      users: { alice: player('Alice'), bob: player('Bob'), cara: player('Cara'), dan: player('Dan') },
+      presence: { bob: { version: 2, lastSeen: Date.now() - 700000 } }
+    });
+    const room = alice.ref(`games/${id}`);
+    const read = async key => (await room.child(key).once('value')).val();
+    // Bob claims himself into Alice's empire, and Alice says Bob captured Cara.
+    await bobCaptures.ref(`games/${id}/claims/bob`).set({ leader: 'alice', by: 'bob' });
+    await room.child('claims/cara').set({ leader: 'bob', by: 'alice' });
+    await room.child('claims/dan').set({ leader: 'alice', by: 'alice' });
+    const known = await read('claims');
+    const rest = { 'users/bob': null, 'secrets/bob': null };
+    if (action === 'leave') await writeLeave(bobCaptures.ref(`games/${id}`), {}, 'bob', { ...rest, 'presence/bob': null }, known);
+    else await writeRemoval(room, {}, 'bob', rest, known);
+    assert.equal(await read('users/bob'), null);
+    assert.deepEqual(await read('claims'), { dan: { leader: 'alice', by: 'alice' } });
+  }));
+});
+
 test('Undo filters a departed via from legacy history before submitting to the rules', async () => {
   const { releasePlan } = await import('../../public/captures.js');
   await seed('legacy-undo', {

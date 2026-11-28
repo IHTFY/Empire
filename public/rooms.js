@@ -248,8 +248,9 @@ export function createRooms({
     const attempt = entryAttempt;
     if (!gameID) return;
     const code = gameID;
-    // My followers go free with me.
+    // My followers go free with me, and claims on me or naming me as leader go too.
     const known = captures;
+    const knownClaims = claims;
     // Stop listening first so removing myself isn't mistaken for being removed.
     await detachRoom();
     try {
@@ -257,7 +258,7 @@ export function createRooms({
         [`users/${getUid()}`]: null,
         [`secrets/${getUid()}`]: null,
         [`presence/${getUid()}`]: null
-      });
+      }, knownClaims);
     } catch (err) {
       // The server still lists the player, so the saved name stays. Switching rooms carries on
       // to the room just chosen; Leave reopens this one so it can be tried again.
@@ -389,11 +390,12 @@ export function createRooms({
     if (flagged) update[`eliminated/${key}`] = true;
     const room = db.ref(`games/${gameID}`);
     const known = captures;
+    const knownClaims = claims;
     // If the flag is refused (rules not updated yet), still remove the bot without announcing it.
-    writeRemoval(room, known, key, update).catch(err => {
+    writeRemoval(room, known, key, update, knownClaims).catch(err => {
       if (!flagged) throw err;
       delete update[`eliminated/${key}`];
-      return writeRemoval(room, known, key, update);
+      return writeRemoval(room, known, key, update, knownClaims);
     }).catch(() => {
       toast('Could not remove that player');
       if (onFail) onFail();
