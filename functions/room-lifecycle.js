@@ -64,6 +64,25 @@ function cleanCaptures(game) {
   return changed;
 }
 
+// A pending claim on a departed player, or naming one as the leader, can never be confirmed.
+function cleanClaims(game) {
+  const users = game.users || {};
+  let changed = false;
+  Object.entries(game.claims || {}).forEach(([id, claim]) => {
+    if (users[id] && claim && users[claim.leader]) return;
+    delete game.claims[id];
+    changed = true;
+  });
+  return changed;
+}
+
+// Both cleanups run, so one pass repairs captures and claims together.
+function cleanDepartures(game) {
+  const captures = cleanCaptures(game);
+  const claims = cleanClaims(game);
+  return captures || claims;
+}
+
 // Bots sit on push-id keys, as the database rules require (sign-in ids never start with "-").
 // A room from before that rule can hold the bot marker on a player's own entry, and that
 // entry is still a player.
@@ -77,14 +96,14 @@ async function roomEmptied(snapshot, context) {
   const room = db.ref(`games/${context.params.gameId}`);
   if ((await room.child('locked').once('value')).val() !== true) return null;
   const hasPlayers = users => Object.entries(users || {}).some(([id, user]) => user && !isBot(id, user));
-  const [users, captures] = await Promise.all([room.child('users').once('value'), room.child('captures').once('value')]);
-  const known = { users: users.val(), captures: captures.val() };
-  if (hasPlayers(known.users) && !cleanCaptures(known)) return null;
+  const [users, captures, claims] = await Promise.all(['users', 'captures', 'claims'].map(key => room.child(key).once('value')));
+  const known = { users: users.val(), captures: captures.val(), claims: claims.val() };
+  if (hasPlayers(known.users) && !cleanDepartures(known)) return null;
   await room.transaction(game => {
     // Ask the server to retry an empty local cache before checking the room.
     if (game === null) return null;
     if (!game || game.locked !== true || game.state === 'resetting' || game.state === 'deleting') return undefined;
-    if (hasPlayers(game.users)) return cleanCaptures(game) ? game : undefined;
+    if (hasPlayers(game.users)) return cleanDepartures(game) ? game : undefined;
     return openNextRound(game);
   });
   return null;
