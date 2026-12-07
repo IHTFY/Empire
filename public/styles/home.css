@@ -28,17 +28,22 @@ body:has(.screen-home:not([hidden])) {
 
 /* Create / join switch: the lit half slides between the two choices. */
 .mode-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
-.mode-switch::before {
-  content: ''; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 12px;
-  background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 2px 8px rgba(0, 0, 0, .3);
-  transition: transform .35s var(--ease);
+/* The lit half is a bright copy of the labels clipped to the thumb's rectangle,
+   so a letter on its edge is two-tone, never faded. */
+.mode-glow { position: absolute; inset: 4px 0; pointer-events: none; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .3)); }
+.mode-lit {
+  --x: 0px; position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; padding: 0 4px;
+  background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); color: var(--ink); font-size: 15px; font-weight: 700;
+  clip-path: inset(0 calc(50% - var(--x)) 0 calc(4px + var(--x)) round 12px);
+  transition: clip-path .35s var(--ease);
 }
-#roomForm[data-mode="join"] .mode-switch::before { transform: translateX(100%); }
+.mode-lit span { display: grid; place-items: center; }
+#roomForm[data-mode="join"] .mode-lit { --x: calc(50% - 4px); }
 /* The lit half can also be dragged like a slider; --drag-x follows the finger. */
 .mode-switch { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .mode-switch.is-dragging { cursor: grabbing; }
-#roomForm .mode-switch.is-dragging::before { transition: none; transform: translateX(var(--drag-x, 0px)); }
-.mode-switch button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+#roomForm .mode-switch.is-dragging .mode-lit { --x: var(--drag-x, 0px); transition: none; }
+.mode-switch button:focus-visible { outline: 2px solid var(--gold); outline-offset: 0; }
 .field-row { display: flex; align-items: center; gap: 10px; }
 .field-row .field { flex: 1; min-width: 0; }
 .room-name-field { position: relative; flex: 1; min-width: 0; }
@@ -55,8 +60,7 @@ body:has(.screen-home:not([hidden])) {
 .reroll-btn:disabled, .field[readonly] { opacity: .6; pointer-events: none; }
 .reroll-btn { transition: width .3s var(--ease), margin-left .3s var(--ease), opacity .2s; }
 #roomForm[data-mode="join"] .reroll-btn { width: 0; margin-left: -10px; opacity: 0; border-width: 0; pointer-events: none; overflow: hidden; }
-.mode-switch button { position: relative; height: 40px; border: none; background: none; border-radius: 12px; font-size: 15px; font-weight: 700; color: var(--muted); transition: color .2s; }
-.mode-switch button[aria-pressed="true"] { color: var(--ink); }
+.mode-switch button { height: 40px; border: none; background: none; border-radius: 12px; font-size: 15px; font-weight: 700; color: var(--muted); }
 /* The measured panel height moves the card and hero while the contents crossfade. */
 .mode-extra { position: relative; transition: height .35s var(--ease); }
 .mode-panel { position: relative; width: 100%; transition: opacity .35s var(--ease), transform .35s var(--ease); }
