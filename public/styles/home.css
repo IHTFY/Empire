@@ -33,7 +33,7 @@ body:has(.screen-home:not([hidden])) {
 .mode-glow { position: absolute; inset: 4px 0; pointer-events: none; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .3)); }
 .mode-lit {
   --x: 0px; position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 0 4px;
-  background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); color: var(--ink); font-size: 15px; font-weight: 700;
+  background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); color: var(--ink); font-size: 15px; font-weight: 700; line-height: 1.15;
   clip-path: inset(0 calc(50% - var(--x)) 0 calc(4px + var(--x)) round 12px);
   transition: clip-path .35s var(--ease);
 }
@@ -62,7 +62,7 @@ body:has(.screen-home:not([hidden])) {
 .reroll-btn:disabled, .field[readonly] { opacity: .6; pointer-events: none; }
 .reroll-btn { transition: width .3s var(--ease), margin-left .3s var(--ease), opacity .2s; }
 #roomForm[data-mode="join"] .reroll-btn { width: 0; margin-left: -10px; opacity: 0; border-width: 0; pointer-events: none; overflow: hidden; }
-.mode-switch button { display: grid; place-items: center; height: 40px; padding: 0; border: none; background: none; border-radius: 12px; font-size: 15px; font-weight: 700; color: var(--muted); }
+.mode-switch button { height: 40px; padding: 0; line-height: 1.15; border: none; background: none; border-radius: 12px; font-size: 15px; font-weight: 700; color: var(--muted); }
 /* The measured panel height moves the card and hero while the contents crossfade. */
 .mode-extra { position: relative; transition: height .35s var(--ease); }
 .mode-panel { position: relative; width: 100%; transition: opacity .35s var(--ease), transform .35s var(--ease); }
