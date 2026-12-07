@@ -147,7 +147,7 @@ export function closeHomeAd(box) {
 
 // Called when a dialog opens over Home. The ad is taken down rather than left under the
 // dialog, and the round gets no other.
-export function retireHomeAd(aside, box) {
+function retireHomeAd(aside, box) {
   if (!homeOpen) return;
   retiredRound = boxRound;
   if (aside.hidden) return;
@@ -160,7 +160,7 @@ export function retireHomeAd(aside, box) {
 // changed (create/join, an error message). A box that no longer fits comes down for good, as
 // it can't change size once the loader has it. A window resize while a field has focus is the
 // keyboard, which leaves what fits as it was.
-export function refitHomeAd(aside, box, resizing = false) {
+function refitHomeAd(aside, box, resizing = false) {
   if (!homeOpen || aside.hidden) return;
   if (resizing && document.activeElement?.matches('input, textarea')) return;
   if (!fits(aside)) retireHomeAd(aside, box);
