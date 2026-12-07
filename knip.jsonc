@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // functions/package.json's `serve` script runs `pnpm --dir .. dev`.
   "ignoreBinaries": ["dev"],
-  // Unused exports in server and room code left in place for now; tracked in TODO(strict-lint issue).
+  // Unused exports in server and room code left in place for now; tracked in #ISSUE.
   // `functions/voice.js` also exports `recordSample` for unit test harness overrides.
   "ignoreIssues": {
     "public/reveal.js": ["exports"],

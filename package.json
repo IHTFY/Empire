@@ -12,16 +12,19 @@
     "test:integration": "firebase emulators:exec --project demo-empire-local --only hosting,auth,database,functions \"pnpm --dir functions test:rules && node scripts/smoke.cjs\"",
     "build": "node scripts/build.mjs",
     "pretest:integration": "pnpm build",
-    "lint": "eslint public scripts eslint.config.js && pnpm --dir functions lint"
+    "lint": "eslint public scripts eslint.config.js && tsc --noEmit -p jsconfig.json && knip && pnpm --dir functions lint"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "esbuild": "0.28.2",
     "eslint": "10.16.0",
+    "eslint-plugin-sonarjs": "4.2.3",
     "firebase-tools": "15.37.0",
     "globals": "17.12.0",
     "knip": "6.51.0",
-    "playwright": "1.63.0"
+    "playwright": "1.63.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
   },
   "type": "module"
 }
