@@ -146,6 +146,7 @@ test('Changed player state repaints both table and list views and replays captur
     };
 
     // Re-capture Sage into Riley's empire while captured-in is still set: the flash must replay.
+    const firstAnim = sageSeat.avatar.getAnimations()[0];
     const seatOldClasses = [];
     const rowOldClasses = [];
     const obs = new MutationObserver(() => {});
@@ -153,6 +154,7 @@ test('Changed player state repaints both table and list views and replays captur
     obs.observe(sageRow.avatar, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     window.room.captures = { sage: { leader: 'riley', via: 'sage' } };
     lobby.render();
+    const secondAnim = sageSeat.avatar.getAnimations()[0];
     for (const r of obs.takeRecords()) {
       if (r.target === sageSeat.avatar) seatOldClasses.push(r.oldValue || '');
       if (r.target === sageRow.avatar) rowOldClasses.push(r.oldValue || '');
@@ -167,6 +169,7 @@ test('Changed player state repaints both table and list views and replays captur
       firstCapture,
       secondEmpire: [sageSeat.avatar.dataset.empire, sageRow.avatar.dataset.empire],
       replayedFlash: [replayed(seatOldClasses, sageSeat.avatar), replayed(rowOldClasses, sageRow.avatar)],
+      restartedSeatAnimation: Boolean(firstAnim && secondAnim && secondAnim !== firstAnim),
       secondLeaderBadge: [rileySeat.avatar.querySelector('.empire-badge').textContent, quinnSeat.avatar.querySelector('.empire-badge').hidden]
     };
   });
@@ -192,6 +195,7 @@ test('Changed player state repaints both table and list views and replays captur
     },
     secondEmpire: ['riley', 'riley'],
     replayedFlash: [true, true],
+    restartedSeatAnimation: true,
     secondLeaderBadge: ['2', true]
   });
 });

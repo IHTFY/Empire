@@ -43,11 +43,11 @@
 .list-view { width: calc(100% - 48px); align-self: stretch; }
 
 /* Scale the 390 × 390 stage to the largest square that fits its available space. */
+/* Keep orbital seat glides at .7s, but finish layout-changing resizes quickly so rapid joins stay smooth. */
 .table { --seat-resize: .12s; position: relative; width: min(100cqw, 100cqh, 1100px); aspect-ratio: 1; flex-shrink: 0; animation: fade .35s ease both; }
 .table-inner { position: absolute; left: 0; top: 0; width: 390px; height: 390px; transform-origin: top left; }
 @keyframes fade { from { opacity: 0; transform: scale(.97); } to { opacity: 1; } }
 
-/* Keep orbital seat glides at .7s, but finish layout-changing resizes quickly so rapid joins stay smooth. */
 .ring-guide, .table-center, .seat, .seat-bubble, .seat-label {
   transition-timing-function: var(--glide);
 }
@@ -82,7 +82,7 @@
   display: flex; align-items: center; justify-content: center;
   font-family: var(--display); font-style: italic; font-weight: 800; color: var(--ink);
   border: 2px solid rgba(244, 241, 232, .25);
-  transition: width var(--seat-resize, .12s) var(--glide), height var(--seat-resize, .12s) var(--glide), font-size var(--seat-resize, .12s) var(--glide), background-color .5s, border-color .5s;
+  transition: width var(--seat-resize, .7s) var(--glide), height var(--seat-resize, .7s) var(--glide), font-size var(--seat-resize, .7s) var(--glide), background-color .5s, border-color .5s;
 }
 .avatar .icon { width: 55%; height: 55%; color: #C9D0FF; }
 .avatar.is-bot, .avatar.is-offline { border-style: dashed; }
