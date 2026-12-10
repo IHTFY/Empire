@@ -20,9 +20,11 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
   let seenCaptured = null;
   let hitPadTimer = 0;
+  let pendingHitPads = null;
 
   function cancelHitPadSync() {
     if (hitPadTimer) { clearTimeout(hitPadTimer); hitPadTimer = 0; }
+    pendingHitPads = null;
   }
 
   function resetLobby() {
@@ -516,7 +518,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
     const lh = labelHeight(L);
     const activeButtons = [];
-    let moved = Boolean(hitPadTimer);
+    let moved = false;
     players.forEach(p => {
       const S = sizes.get(p.key);
       let entry = seatEls.get(p.key);
@@ -580,21 +582,31 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   }
 
   function syncHitPads(activeButtons, moved) {
-    cancelHitPadSync();
     const settled = buttonHitPads(activeButtons);
-    const apply = pads => activeButtons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
+    const apply = (buttons, pads) => buttons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!moved || !activeButtons.length || reduced) {
-      apply(settled);
+    if (!activeButtons.length || reduced) {
+      cancelHitPadSync();
+      apply(activeButtons, settled);
+      return;
+    }
+    if (!moved && !hitPadTimer) {
+      apply(activeButtons, settled);
       return;
     }
     // Collapse expanded hit pads while seats glide so a moving button cannot intercept a neighbor's tap,
-    // then restore the settled pads once the 700 ms glide finishes without per-frame layout reads.
+    // then restore the latest settled pads once the 700 ms glide finishes without per-frame layout reads.
     activeButtons.forEach(btn => btn.el.style.setProperty('--hit-pad', '0px'));
-    hitPadTimer = setTimeout(() => {
-      hitPadTimer = 0;
-      apply(settled);
-    }, 750);
+    pendingHitPads = { buttons: activeButtons, pads: settled };
+    if (moved) {
+      if (hitPadTimer) clearTimeout(hitPadTimer);
+      hitPadTimer = setTimeout(() => {
+        hitPadTimer = 0;
+        const latest = pendingHitPads;
+        pendingHitPads = null;
+        if (latest) apply(latest.buttons, latest.pads);
+      }, 750);
+    }
   }
 
   function setCaptureButton(btn, p) {
