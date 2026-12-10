@@ -7,15 +7,11 @@ import { labelHeight, buttonHitPads } from './clearance.js';
 import { tableAvatarSizes } from './crest-sizing.js';
 
 const SEAT_GLIDE_MS = 700;
-const RESIZE_DURATION = '.12s';
-const RING_RESIZE_DURATIONS = `${RESIZE_DURATION}, ${RESIZE_DURATION}, ${RESIZE_DURATION}, ${RESIZE_DURATION}, .7s, .7s`;
 
 // Owns the stable roster order and player DOM elements. It renders snapshots and delegates database actions.
 export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, removeWatcher, capturePlayer, claimCapture, dropClaim, releasePlayer, onCapture }) {
   const startButton = $('revealSecrets');
   const tableCenter = $('tableCenter');
-  tableCenter.style.transitionDuration = RING_RESIZE_DURATIONS;
-  for (const child of tableCenter.children) child.style.transitionDuration = RESIZE_DURATION;
   const colors = ['#4F63D9', '#0E8A74', '#B5487A', '#C0662B', '#6D4FC2', '#2E7FB8', '#8A7A12', '#A8433F'];
   const { rollNumber, toast } = ui;
   const seating = createSeating();
@@ -523,7 +519,6 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       if (!g) {
         g = document.createElement('div');
         g.className = 'ring-guide';
-        g.style.transitionDuration = RING_RESIZE_DURATIONS;
         Object.assign(g.style, { left: `${cx - R}px`, top: `${cy - R}px`, width: `${2 * R}px`, height: `${2 * R}px`, opacity: '0', transform: 'scale(.85)' });
         guides.appendChild(g);
         void g.offsetWidth; // Establish the entrance state before transitioning.
@@ -531,12 +526,11 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       Object.assign(g.style, { left: `${cx - R}px`, top: `${cy - R}px`, width: `${2 * R}px`, height: `${2 * R}px`, opacity: String(1 - r * 0.25), transform: 'none' });
     });
 
-    const center = tableCenter;
-    Object.assign(center.style, { left: `${cx - L.disc}px`, top: `${cy - L.disc}px`, width: `${2 * L.disc}px`, height: `${2 * L.disc}px` });
-    center.querySelector('.tc-count').style.fontSize = `${L.num}px`;
-    center.querySelector('.tc-unit').style.fontSize = `${L.unit}px`;
-    lastCenter = [center, L];
-    fitCenter(center, L);
+    Object.assign(tableCenter.style, { left: `${cx - L.disc}px`, top: `${cy - L.disc}px`, width: `${2 * L.disc}px`, height: `${2 * L.disc}px` });
+    tableCenter.querySelector('.tc-count').style.fontSize = `${L.num}px`;
+    tableCenter.querySelector('.tc-unit').style.fontSize = `${L.unit}px`;
+    lastCenter = [tableCenter, L];
+    fitCenter(tableCenter, L);
 
     const container = $('seats');
     const live = new Set(players.map(p => p.key));
@@ -565,13 +559,6 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         const cap = makeCaptureButton('seat-cap');
         const avatar = el.querySelector('.avatar');
         const label = el.querySelector('.seat-label');
-        // Keep the longer orbital glide. Finish layout-changing transitions
-        // together so the label and buttons track the resizing crest.
-        el.style.transitionDuration = `${SEAT_GLIDE_MS}ms, ${RESIZE_DURATION}, ${RESIZE_DURATION}, .5s`;
-        avatar.style.transitionDuration = `${RESIZE_DURATION}, ${RESIZE_DURATION}, ${RESIZE_DURATION}, .5s, .5s`;
-        label.style.transitionDuration = RESIZE_DURATION;
-        x.style.transitionDuration = RESIZE_DURATION;
-        cap.style.transitionDuration = RESIZE_DURATION;
         el.querySelector('.seat-inner').append(x, cap);
         container.appendChild(el);
         setTimeout(() => el.classList.remove('pop'), 600);

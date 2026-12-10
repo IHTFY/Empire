@@ -43,21 +43,22 @@
 .list-view { width: calc(100% - 48px); align-self: stretch; }
 
 /* Scale the 390 × 390 stage to the largest square that fits its available space. */
-.table { position: relative; width: min(100cqw, 100cqh, 1100px); aspect-ratio: 1; flex-shrink: 0; animation: fade .35s ease both; }
+.table { --seat-resize: .12s; position: relative; width: min(100cqw, 100cqh, 1100px); aspect-ratio: 1; flex-shrink: 0; animation: fade .35s ease both; }
 .table-inner { position: absolute; left: 0; top: 0; width: 390px; height: 390px; transform-origin: top left; }
 @keyframes fade { from { opacity: 0; transform: scale(.97); } to { opacity: 1; } }
 
+/* Keep orbital seat glides at .7s, but finish layout-changing resizes quickly so rapid joins stay smooth. */
 .ring-guide, .table-center, .seat, .seat-bubble, .seat-label {
   transition-timing-function: var(--glide);
 }
-.ring-guide { position: absolute; border-radius: 50%; border: 1px dashed rgba(255, 122, 26, .28); transition: left .7s var(--glide), top .7s var(--glide), width .7s var(--glide), height .7s var(--glide), opacity .7s var(--glide), transform .7s var(--glide); }
+.ring-guide { position: absolute; border-radius: 50%; border: 1px dashed rgba(255, 122, 26, .28); transition: left var(--seat-resize) var(--glide), top var(--seat-resize) var(--glide), width var(--seat-resize) var(--glide), height var(--seat-resize) var(--glide), opacity .7s var(--glide), transform .7s var(--glide); }
 .table-center {
   position: absolute; border-radius: 50%; background: var(--surface);
   box-shadow: 0 0 0 6px rgba(21, 24, 56, .6);
   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 1px;
-  transition: left .7s var(--glide), top .7s var(--glide), width .7s var(--glide), height .7s var(--glide), opacity .7s var(--glide), transform .7s var(--glide);
+  transition: left var(--seat-resize) var(--glide), top var(--seat-resize) var(--glide), width var(--seat-resize) var(--glide), height var(--seat-resize) var(--glide), opacity .7s var(--glide), transform .7s var(--glide);
 }
-.table-center > * { transition: font-size .7s var(--glide), max-width .7s var(--glide); }
+.table-center > * { transition: font-size var(--seat-resize) var(--glide), max-width var(--seat-resize) var(--glide); }
 .measuring { visibility: hidden; pointer-events: none; }
 .measuring, .measuring * { transition: none !important; animation: none !important; }
 .tc-count { line-height: 1; }
@@ -66,7 +67,7 @@
 
 .seat {
   position: absolute; left: 159px; top: 0; width: 72px; pointer-events: none;
-  transition: transform .7s var(--glide), top .7s var(--glide), height .7s var(--glide), opacity .5s ease;
+  transition: transform .7s var(--glide), top var(--seat-resize) var(--glide), height var(--seat-resize) var(--glide), opacity .5s ease;
 }
 .seat-inner { position: relative; width: 72px; height: 100%; display: flex; justify-content: center; }
 .seat.pop .seat-inner { animation: pop .5s var(--ease) both; }
@@ -81,7 +82,7 @@
   display: flex; align-items: center; justify-content: center;
   font-family: var(--display); font-style: italic; font-weight: 800; color: var(--ink);
   border: 2px solid rgba(244, 241, 232, .25);
-  transition: width .7s var(--glide), height .7s var(--glide), font-size .7s var(--glide), background-color .5s, border-color .5s;
+  transition: width var(--seat-resize, .12s) var(--glide), height var(--seat-resize, .12s) var(--glide), font-size var(--seat-resize, .12s) var(--glide), background-color .5s, border-color .5s;
 }
 .avatar .icon { width: 55%; height: 55%; color: #C9D0FF; }
 .avatar.is-bot, .avatar.is-offline { border-style: dashed; }
@@ -101,7 +102,7 @@
 
 .seat-label {
   position: absolute; text-align: center; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: top .7s var(--glide), left .7s var(--glide), width .7s var(--glide), font-size .7s var(--glide), line-height .7s var(--glide);
+  transition: top var(--seat-resize) var(--glide), left var(--seat-resize) var(--glide), width var(--seat-resize) var(--glide), font-size var(--seat-resize) var(--glide), line-height var(--seat-resize) var(--glide);
 }
 .seat-label.you { color: var(--gold); }
 .seat-x {
@@ -109,7 +110,7 @@
   border: 2px solid var(--bg); background: var(--ink); color: var(--bg);
   display: flex; align-items: center; justify-content: center;
 }
-.seat-x { transition: left .7s var(--glide); }
+.seat-x { transition: left var(--seat-resize) var(--glide); }
 .seat-x::before { content: ''; position: absolute; inset: calc(-1 * var(--hit-pad, 11px)); }
 .seat-x .icon { width: 10px; height: 10px; }
 
@@ -165,7 +166,7 @@
 .seat-cap {
   z-index: 2; position: absolute; top: -6px; width: 22px; height: 22px; padding: 0; border-radius: 11px;
   border: 2px solid var(--bg); background: var(--gold); color: var(--bg);
-  display: flex; align-items: center; justify-content: center; transition: left .7s var(--glide);
+  display: flex; align-items: center; justify-content: center; transition: left var(--seat-resize) var(--glide);
 }
 .seat-cap::before { content: ''; position: absolute; inset: calc(-1 * var(--hit-pad, 11px)); }
 .seat-cap .icon { width: 11px; height: 11px; }
