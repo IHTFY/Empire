@@ -1,4 +1,4 @@
-/* global document, window */
+/* global document, window, MutationObserver */
 const { chromium } = require('playwright');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const root = path.join(__dirname, '../public');
 
-test('A player who leaves the table and comes straight back keeps one seat', async t => {
+async function openLobby(t) {
   const server = createServer(async (req, res) => {
     try {
       const name = new URL(req.url, 'http://x').pathname;
@@ -31,12 +31,18 @@ test('A player who leaves the table and comes straight back keeps one seat', asy
     window.room = { id: 'table', state: 'waiting', users: {}, presence: {} };
     window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'sage', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
     window.seat = keys => {
-      const names = { sage: 'Sage', quinn: 'Quinn' };
+      const names = { sage: 'Sage', quinn: 'Quinn', riley: 'Riley' };
       window.room.users = Object.fromEntries(keys.map(key => [key, { real: names[key], clan: names[key] }]));
       window.room.presence = Object.fromEntries(keys.map(key => [key, { online: true }]));
       window.lobby.render();
     };
   });
+  t.after(() => assert.deepEqual(errors, []));
+  return page;
+}
+
+test('A player who leaves the table and comes straight back keeps one seat', async t => {
+  const page = await openLobby(t);
   const labels = () => page.locator('#seats .seat-label').evaluateAll(els => els.map(el => el.textContent).sort());
 
   await page.evaluate(() => window.seat(['sage', 'quinn']));
@@ -48,5 +54,149 @@ test('A player who leaves the table and comes straight back keeps one seat', asy
   await page.evaluate(() => window.lobby.render());
   assert.deepEqual(await labels(), ['Quinn', 'Sage']);
   assert.equal(await page.evaluate(() => window.lobby.getSeats().size), 2);
-  assert.deepEqual(errors, []);
+});
+
+test('Table joins preserve unchanged roster content and keep the hidden list current', async t => {
+  const page = await openLobby(t);
+  const result = await page.evaluate(() => {
+    const { lobby } = window;
+    window.seat(['sage']);
+    const seat = lobby.getSeats().get('sage');
+    const row = lobby.getRows().get('sage').el;
+    const name = row.querySelector('.row-name');
+    const seatText = seat.label.firstChild;
+    const rowText = name.firstChild;
+    let measurements = 0;
+    const measure = row.getBoundingClientRect.bind(row);
+    row.getBoundingClientRect = () => { measurements++; return measure(); };
+    const observer = new MutationObserver(() => {});
+    observer.observe(row, { attributes: true, childList: true, subtree: true });
+    observer.observe(seat.avatar, { attributes: true, childList: true, subtree: true });
+
+    window.seat(['sage', 'quinn']);
+    const unchangedContent = observer.takeRecords().length === 0;
+    observer.disconnect();
+    const preservedText = seat.label.firstChild === seatText && name.firstChild === rowText;
+    window.room.users.sage.real = 'Sam';
+    lobby.render();
+    const hiddenMeasurements = measurements;
+    const names = [...document.querySelectorAll('#nameList .row-name')].map(el => el.textContent);
+    document.querySelector('#tableView').hidden = true;
+    document.querySelector('#listView').hidden = false;
+    window.room.captures = { sage: { leader: 'quinn', via: 'sage' } };
+    lobby.render();
+    return {
+      unchangedContent,
+      preservedText,
+      hiddenMeasurements,
+      measuredVisibleList: measurements > hiddenMeasurements,
+      seatName: seat.label.textContent,
+      names,
+      rankedNames: [...document.querySelectorAll('#nameList .row-name')].map(el => el.textContent)
+    };
+  });
+  assert.deepEqual(result, {
+    unchangedContent: true,
+    preservedText: true,
+    hiddenMeasurements: 0,
+    measuredVisibleList: true,
+    seatName: 'Sam',
+    names: ['Sam', 'Quinn'],
+    rankedNames: ['Quinn', 'Sam']
+  });
+});
+
+test('Changed player state repaints both table and list views and replays capture flash', async t => {
+  const page = await openLobby(t);
+  const result = await page.evaluate(() => {
+    const { lobby } = window;
+    window.room.locked = true;
+    window.seat(['sage', 'quinn', 'riley']);
+    const sageSeat = lobby.getSeats().get('sage');
+    const sageRow = lobby.getRows().get('sage');
+    const quinnSeat = lobby.getSeats().get('quinn');
+    const quinnRow = lobby.getRows().get('quinn');
+    const rileySeat = lobby.getSeats().get('riley');
+    const rileyRow = lobby.getRows().get('riley');
+
+    // Capture Sage into Quinn's empire (with a crest) and mark Riley offline long enough to remove.
+    window.room.users.quinn.crest = '0,0,0,0';
+    window.room.captures = { sage: { leader: 'quinn', via: 'sage' } };
+    window.room.presence.riley = { online: false, lastSeen: 0 };
+    lobby.render();
+
+    const firstCapture = {
+      seatCaptured: sageSeat.el.classList.contains('captured'),
+      rowCaptured: sageRow.el.classList.contains('captured'),
+      seatEmpire: sageSeat.avatar.dataset.empire,
+      rowEmpire: sageRow.avatar.dataset.empire,
+      seatHasCrest: sageSeat.avatar.classList.contains('has-crest'),
+      rowHasCrest: sageRow.avatar.classList.contains('has-crest'),
+      seatFlash: sageSeat.avatar.classList.contains('captured-in'),
+      rowFlash: sageRow.avatar.classList.contains('captured-in'),
+      leaderSeatBadge: [quinnSeat.avatar.querySelector('.empire-badge').hidden, quinnSeat.avatar.querySelector('.empire-badge').textContent],
+      leaderRowBadge: [quinnRow.avatar.querySelector('.empire-badge').hidden, quinnRow.avatar.querySelector('.empire-badge').textContent],
+      rowStatus: sageRow.el.querySelector('.row-status').textContent,
+      seatCap: [sageSeat.cap.hidden, sageSeat.cap.dataset.mode, sageSeat.cap.getAttribute('aria-label')],
+      rowCap: [sageRow.cap.hidden, sageRow.cap.dataset.mode, sageRow.cap.getAttribute('aria-label')],
+      rileySeatDim: rileySeat.el.classList.contains('dim'),
+      rileyRowDim: rileyRow.el.classList.contains('dim'),
+      rileySeatX: [rileySeat.x.hidden, rileySeat.x.dataset.key, rileySeat.x.getAttribute('aria-label')],
+      rileyRowX: [rileyRow.x.hidden, rileyRow.x.dataset.key, rileyRow.x.getAttribute('aria-label')]
+    };
+
+    // Re-capture Sage into Riley's empire while captured-in is still set: the flash must replay.
+    const flashAnim = () => sageSeat.avatar.getAnimations().find(a => a.animationName === 'captured-in');
+    const firstAnim = flashAnim();
+    const seatOldClasses = [];
+    const rowOldClasses = [];
+    const obs = new MutationObserver(() => {});
+    obs.observe(sageSeat.avatar, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+    obs.observe(sageRow.avatar, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+    window.room.captures = { sage: { leader: 'riley', via: 'sage' } };
+    lobby.render();
+    const secondAnim = flashAnim();
+    for (const r of obs.takeRecords()) {
+      if (r.target === sageSeat.avatar) seatOldClasses.push(r.oldValue || '');
+      if (r.target === sageRow.avatar) rowOldClasses.push(r.oldValue || '');
+    }
+    obs.disconnect();
+    const replayed = (oldValues, el) =>
+      oldValues.some(v => v.split(/\s+/).includes('captured-in'))
+      && oldValues.some(v => !v.split(/\s+/).includes('captured-in'))
+      && el.classList.contains('captured-in');
+
+    return {
+      firstCapture,
+      secondEmpire: [sageSeat.avatar.dataset.empire, sageRow.avatar.dataset.empire],
+      replayedFlash: [replayed(seatOldClasses, sageSeat.avatar), replayed(rowOldClasses, sageRow.avatar)],
+      restartedSeatAnimation: Boolean(firstAnim && secondAnim && secondAnim !== firstAnim),
+      secondLeaderBadge: [rileySeat.avatar.querySelector('.empire-badge').textContent, quinnSeat.avatar.querySelector('.empire-badge').hidden]
+    };
+  });
+  assert.deepEqual(result, {
+    firstCapture: {
+      seatCaptured: true,
+      rowCaptured: true,
+      seatEmpire: 'quinn',
+      rowEmpire: 'quinn',
+      seatHasCrest: true,
+      rowHasCrest: true,
+      seatFlash: true,
+      rowFlash: true,
+      leaderSeatBadge: [false, '2'],
+      leaderRowBadge: [false, '2'],
+      rowStatus: 'Captured by Quinn',
+      seatCap: [false, 'undo', 'Undo capture of Sage'],
+      rowCap: [false, 'undo', 'Undo capture of Sage'],
+      rileySeatDim: true,
+      rileyRowDim: true,
+      rileySeatX: [false, 'riley', 'Remove Riley'],
+      rileyRowX: [false, 'riley', 'Remove Riley']
+    },
+    secondEmpire: ['riley', 'riley'],
+    replayedFlash: [true, true],
+    restartedSeatAnimation: true,
+    secondLeaderBadge: ['2', true]
+  });
 });
