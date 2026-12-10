@@ -146,7 +146,8 @@ test('Changed player state repaints both table and list views and replays captur
     };
 
     // Re-capture Sage into Riley's empire while captured-in is still set: the flash must replay.
-    const firstAnim = sageSeat.avatar.getAnimations()[0];
+    const flashAnim = () => sageSeat.avatar.getAnimations().find(a => a.animationName === 'captured-in');
+    const firstAnim = flashAnim();
     const seatOldClasses = [];
     const rowOldClasses = [];
     const obs = new MutationObserver(() => {});
@@ -154,7 +155,7 @@ test('Changed player state repaints both table and list views and replays captur
     obs.observe(sageRow.avatar, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     window.room.captures = { sage: { leader: 'riley', via: 'sage' } };
     lobby.render();
-    const secondAnim = sageSeat.avatar.getAnimations()[0];
+    const secondAnim = flashAnim();
     for (const r of obs.takeRecords()) {
       if (r.target === sageSeat.avatar) seatOldClasses.push(r.oldValue || '');
       if (r.target === sageRow.avatar) rowOldClasses.push(r.oldValue || '');
