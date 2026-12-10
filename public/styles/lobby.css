@@ -71,7 +71,7 @@
 .seat-inner { position: relative; width: 72px; height: 100%; display: flex; justify-content: center; }
 .seat.pop .seat-inner { animation: pop .5s var(--ease) both; }
 .seat.gone .seat-inner { animation: gone .4s cubic-bezier(.5, 0, .75, 0) both; }
-.seat.gone .seat-x, .seat.gone .seat-cap { pointer-events: none; }
+.seat:not(.gone) .seat-x, .seat:not(.gone) .seat-cap { pointer-events: auto; }
 @keyframes pop { 0% { opacity: 0; transform: scale(.2); } 65% { opacity: 1; transform: scale(1.12); } 100% { opacity: 1; transform: scale(1); } }
 @keyframes gone { to { opacity: 0; transform: scale(.2); } }
 .seat.dim { opacity: .55; }
@@ -105,7 +105,7 @@
 }
 .seat-label.you { color: var(--gold); }
 .seat-x {
-  z-index: 2; position: absolute; top: -6px; width: 22px; height: 22px; padding: 0; border-radius: 11px; pointer-events: auto;
+  z-index: 2; position: absolute; top: -6px; width: 22px; height: 22px; padding: 0; border-radius: 11px;
   border: 2px solid var(--bg); background: var(--ink); color: var(--bg);
   display: flex; align-items: center; justify-content: center;
 }
@@ -163,7 +163,7 @@
 
 /* Capturing: the flag claims a player for a leader's empire; the undo arrow restores them. */
 .seat-cap {
-  z-index: 2; position: absolute; top: -6px; width: 22px; height: 22px; padding: 0; border-radius: 11px; pointer-events: auto;
+  z-index: 2; position: absolute; top: -6px; width: 22px; height: 22px; padding: 0; border-radius: 11px;
   border: 2px solid var(--bg); background: var(--gold); color: var(--bg);
   display: flex; align-items: center; justify-content: center; transition: left .7s var(--glide);
 }

@@ -105,7 +105,7 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
-  // 1. Hit-area check on 27- and 30-player locked tables with offline players (both Capture and Remove visible).
+  // 1. Hit-area check on 27- and 30-player locked tables with removable offline players (both Capture and Remove visible).
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
   t.after(() => page.close());
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
@@ -116,12 +116,17 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
     window.room = { id: 'hit', state: 'waiting', locked: true, host: 'p0', users: {}, presence: {}, captures: {} };
     const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
     const intercepted = [];
+    const counts = {};
     for (const count of [27, 30]) {
       window.room.users = Object.fromEntries(Array.from({ length: count }, (_, i) => ['p' + i, { real: NAMES[i % NAMES.length], clan: 'x' }]));
-      window.room.presence = Object.fromEntries(Array.from({ length: count }, (_, i) => ['p' + i, { online: i % 2 === 0 }]));
+      window.room.presence = Object.fromEntries(Array.from({ length: count }, (_, i) => ['p' + i, i % 2 === 0 ? { online: true } : { online: false, lastSeen: 0 }]));
       lobby.render();
       await new Promise(resolve => setTimeout(resolve, 100));
       const buttons = [...document.querySelectorAll('#seats .seat-x, #seats .seat-cap')].filter(el => !el.hidden && getComputedStyle(el).display !== 'none');
+      counts[count] = {
+        remove: buttons.filter(el => el.classList.contains('seat-x')).length,
+        capture: buttons.filter(el => el.classList.contains('seat-cap')).length
+      };
       for (const btn of buttons) {
         const box = btn.getBoundingClientRect();
         const points = [
@@ -140,13 +145,16 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
         }
       }
     }
-    return intercepted;
+    return { intercepted, counts };
   }, NAMES);
-  assert.deepEqual(hitResult, [], 'neighboring button hit area intercepted a visible button');
+  assert.ok(hitResult.counts[27].remove > 0 && hitResult.counts[27].capture > 0, '27p fixture must render both remove and capture buttons');
+  assert.ok(hitResult.counts[30].remove > 0 && hitResult.counts[30].capture > 0, '30p fixture must render both remove and capture buttons');
+  assert.deepEqual(hitResult.intercepted, [], 'neighboring button hit area intercepted a visible button');
 
-  // 2. Grown leader in a 4-player game keeps its label inside the table.
+  // 2. Grown leader in a 4-player game actually enlarges and keeps its label inside the table.
   const leaderResult = await page.evaluate(async () => {
     const { createLobby } = await import('/lobby/render.js');
+    document.querySelector('#seats').replaceChildren();
     window.room = {
       id: 'grow', state: 'waiting', locked: true, host: 'p0',
       users: { p0: { real: 'Roseanne', clan: 'x' }, p1: { real: 'Marybelle', clan: 'x' }, p2: { real: 'Lilian', clan: 'x' }, p3: { real: 'Taryn', clan: 'x' } },
@@ -156,32 +164,37 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
     const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p2', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
     lobby.render();
     for (const victim of ['p0', 'p1', 'p3']) {
-      window.room.captures[victim] = { by: 'p2', at: Date.now() };
+      window.room.captures[victim] = { leader: 'p2', via: victim };
       lobby.render();
     }
     await new Promise(resolve => setTimeout(resolve, 100));
     const view = document.querySelector('#tableView').getBoundingClientRect();
+    const leaderSeat = [...document.querySelectorAll('#seats .seat')].find(el => el.querySelector('.seat-label')?.textContent === 'Lilian');
+    const leaderSize = parseFloat(leaderSeat.querySelector('.avatar').style.width);
     const outside = [...document.querySelectorAll('#seats .seat-label')].filter(el => {
       const box = el.getBoundingClientRect();
       return box.left < view.left - 0.5 || box.right > view.right + 0.5 || box.top < view.top - 0.5 || box.bottom > view.bottom + 0.5;
     }).map(el => el.textContent);
-    return outside;
+    return { leaderSize, outside };
   });
-  assert.deepEqual(leaderResult, [], 'grown leader label left the table');
+  assert.ok(leaderResult.leaderSize > 52, `expected leader crest to grow above 52, got ${leaderResult.leaderSize}`);
+  assert.deepEqual(leaderResult.outside, [], 'grown leader label left the table');
 
-  // 3. Label side flip snaps top without transitioning through the crest.
+  // 3. Label side flips snap top without transitioning through the crest and stay clear while the crest shrinks,
+  //    and removing a player in a locked 23-player lobby keeps buttons unintercepted throughout the glide.
   const animPage = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   t.after(() => animPage.close());
   await animPage.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
   await animPage.goto(`http://127.0.0.1:${server.address().port}/`);
-  const flipResult = await animPage.evaluate(async NAMES => {
+  const animResult = await animPage.evaluate(async NAMES => {
     const { createLobby } = await import('/lobby/render.js');
     document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
     window.room = { id: 'flip', state: 'waiting', locked: false, users: {}, presence: {}, captures: {} };
     const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
-    const prevTop = new Map();
+    const prevSide = new Map();
     let flips = 0;
     const animatedTopFlips = [];
+    const crestOverlaps = [];
     for (let n = 1; n <= 16; n++) {
       window.room.users['p' + (n - 1)] = { real: NAMES[(n - 1) % NAMES.length], clan: 'x', fakeBadge: n > 1 };
       window.room.presence['p' + (n - 1)] = { online: true };
@@ -189,18 +202,50 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
       document.querySelectorAll('#seats .seat').forEach(seat => {
         const key = seat.querySelector('.seat-x')?.dataset.key;
         const label = seat.querySelector('.seat-label');
-        const nextTop = parseFloat(label.style.top);
-        const before = prevTop.get(key);
-        if (before !== undefined && Math.sign(before) !== Math.sign(nextTop)) {
+        const avatar = seat.querySelector('.avatar');
+        const side = label.style.top.startsWith('calc') ? 'below' : 'above';
+        const before = prevSide.get(key);
+        if (before !== undefined && before !== side) {
           flips += 1;
           const topAnims = label.getAnimations().filter(a => a.transitionProperty === 'top');
           if (topAnims.length) animatedTopFlips.push(`${n}p ${key}`);
+          const lb = label.getBoundingClientRect(), av = avatar.getBoundingClientRect();
+          if (Math.min(lb.bottom, av.bottom) - Math.max(lb.top, av.top) > 0.5) crestOverlaps.push(`${n}p ${key}`);
         }
-        prevTop.set(key, nextTop);
+        prevSide.set(key, side);
       });
     }
-    return { flips, animatedTopFlips };
+
+    // Locked 23-player table with alternating removable offline players: remove p1 and probe during the glide.
+    lobby.reset();
+    window.room = {
+      id: 'glide', state: 'waiting', locked: true, host: 'p0', captures: {},
+      users: Object.fromEntries(Array.from({ length: 23 }, (_, i) => ['p' + i, { real: NAMES[i % NAMES.length], clan: 'x' }])),
+      presence: Object.fromEntries(Array.from({ length: 23 }, (_, i) => ['p' + i, i % 2 === 0 ? { online: true } : { online: false, lastSeen: 0 }]))
+    };
+    lobby.render();
+    await new Promise(resolve => setTimeout(resolve, 650));
+    delete window.room.users.p1;
+    delete window.room.presence.p1;
+    lobby.render();
+    const glideIntercepted = [];
+    for (const wait of [0, 50, 120, 200, 200, 250]) {
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      const buttons = [...document.querySelectorAll('#seats .seat:not(.gone) .seat-x, #seats .seat:not(.gone) .seat-cap')]
+        .filter(el => !el.hidden && getComputedStyle(el).display !== 'none');
+      for (const btn of buttons) {
+        const box = btn.getBoundingClientRect();
+        const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        if (!hit || !btn.contains(hit)) {
+          glideIntercepted.push(`t+${wait} ${btn.className}[${btn.dataset.key}] hit ${hit ? `${hit.className}[${hit.dataset?.key}]` : 'null'}`);
+        }
+      }
+    }
+    return { flips, animatedTopFlips, crestOverlaps, glideIntercepted };
   }, NAMES);
-  assert.ok(flipResult.flips > 0, 'expected at least one label side flip across 1..16 joins');
-  assert.deepEqual(flipResult.animatedTopFlips, [], 'label top transitioned across the crest on a side flip');
+  assert.ok(animResult.flips > 0, 'expected at least one label side flip across 1..16 joins');
+  assert.deepEqual(animResult.animatedTopFlips, [], 'label top transitioned across the crest on a side flip');
+  assert.deepEqual(animResult.crestOverlaps, [], 'flipped label overlapped its own crest during height transition');
+  assert.deepEqual(animResult.glideIntercepted, [], 'neighboring hit area intercepted a button during the 23p leave glide');
 });

@@ -19,8 +19,14 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   const rowEls = new Map();
 
   let seenCaptured = null;
+  let hitPadFrame = 0;
+
+  function cancelHitPadSync() {
+    if (hitPadFrame) { cancelAnimationFrame(hitPadFrame); hitPadFrame = 0; }
+  }
 
   function resetLobby() {
+    cancelHitPadSync();
     order = [];
     seenCaptured = null;
     promptedClaims.clear();
@@ -494,10 +500,12 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
     const lh = labelHeight(L);
     const activeButtons = [];
+    let moved = Boolean(hitPadFrame);
     players.forEach(p => {
       const S = sizes.get(p.key);
       let entry = seatEls.get(p.key);
       if (entry && entry.leaving) { entry.el.remove(); seatEls.delete(p.key); entry = null; }
+      const fresh = !entry;
       if (!entry) {
         const el = document.createElement('div');
         el.className = 'seat pop';
@@ -511,15 +519,22 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         seatEls.set(p.key, entry);
       }
       const { a, R, above } = seats.get(p.key);
-      entry.el.style.top = `${cy - S / 2}px`;
-      entry.el.style.height = `${S}px`;
-      entry.el.style.transform = `rotate(${a.toFixed(2)}deg) translateY(${-R}px) rotate(${(-a).toFixed(2)}deg)`;
+      const nextTop = `${cy - S / 2}px`;
+      const nextHeight = `${S}px`;
+      const nextTransform = `rotate(${a.toFixed(2)}deg) translateY(${-R}px) rotate(${(-a).toFixed(2)}deg)`;
+      const nextXLeft = `${36 + S / 2 - 12}px`;
+      const nextCapLeft = `${36 - S / 2 - 10}px`;
+      if (!fresh && (entry.el.style.transform !== nextTransform || entry.el.style.top !== nextTop || entry.el.style.height !== nextHeight || entry.x.style.left !== nextXLeft || entry.cap.style.left !== nextCapLeft)) moved = true;
+      entry.el.style.top = nextTop;
+      entry.el.style.height = nextHeight;
+      entry.el.style.transform = nextTransform;
       entry.el.classList.toggle('dim', p.away || p.offline);
       entry.el.classList.toggle('captured', p.captured);
       paintAvatar(entry.avatar, p, S);
       // Names sit above or below each seat, whichever clears the neighboring seats.
-      // When a seat's name switches sides, snap top so it does not slide through the crest.
-      const labelTop = `${above ? -(lh + 3) : S + 3}px`;
+      // Below-seat labels anchor to 100% + 3px so they follow an animating crest height,
+      // and side flips snap top so the label does not slide through the crest.
+      const labelTop = above ? `${-(lh + 3)}px` : 'calc(100% + 3px)';
       if (entry.above !== undefined && entry.above !== above) {
         entry.label.style.transition = 'none';
         entry.label.style.top = labelTop;
@@ -536,17 +551,49 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       entry.x.hidden = !p.removable;
       entry.x.dataset.key = p.key;
       entry.x.setAttribute('aria-label', `Remove ${p.name}`);
-      entry.x.style.left = `${36 + S / 2 - 12}px`;
+      entry.x.style.left = nextXLeft;
       setCaptureButton(entry.cap, p);
-      entry.cap.style.left = `${36 - S / 2 - 10}px`;
+      entry.cap.style.left = nextCapLeft;
       const rad = (a * Math.PI) / 180;
       const sx = cx + R * Math.sin(rad);
       const sy = cy - R * Math.cos(rad);
       if (!entry.x.hidden) activeButtons.push({ el: entry.x, left: sx + S / 2 - 12, top: sy - S / 2 - 6, right: sx + S / 2 + 10, bottom: sy - S / 2 + 16 });
       if (!entry.cap.hidden) activeButtons.push({ el: entry.cap, left: sx - S / 2 - 10, top: sy - S / 2 - 6, right: sx - S / 2 + 12, bottom: sy - S / 2 + 16 });
     });
-    const pads = buttonHitPads(activeButtons);
-    activeButtons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
+    syncHitPads(activeButtons, moved);
+  }
+
+  function syncHitPads(activeButtons, moved) {
+    cancelHitPadSync();
+    const settled = buttonHitPads(activeButtons);
+    const apply = pads => activeButtons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const scaleOf = () => $('tableInner').getBoundingClientRect().width / 390;
+    const scale = scaleOf();
+    if (!moved || !activeButtons.length || reduced || scale <= 0) {
+      apply(settled);
+      return;
+    }
+    const glidePads = s => {
+      const boxes = activeButtons.map(({ el }) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left / s, top: r.top / s, right: r.right / s, bottom: r.bottom / s };
+      });
+      return buttonHitPads(boxes).map((pad, i) => Math.min(pad, settled[i]));
+    };
+    apply(glidePads(scale));
+    const start = performance.now();
+    const tick = () => {
+      hitPadFrame = 0;
+      const s = scaleOf();
+      if (s <= 0 || performance.now() - start >= 750) {
+        apply(settled);
+        return;
+      }
+      apply(glidePads(s));
+      hitPadFrame = requestAnimationFrame(tick);
+    };
+    hitPadFrame = requestAnimationFrame(tick);
   }
 
   function setCaptureButton(btn, p) {
