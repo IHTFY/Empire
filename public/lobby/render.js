@@ -19,10 +19,10 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   const rowEls = new Map();
 
   let seenCaptured = null;
-  let hitPadFrame = 0;
+  let hitPadTimer = 0;
 
   function cancelHitPadSync() {
-    if (hitPadFrame) { cancelAnimationFrame(hitPadFrame); hitPadFrame = 0; }
+    if (hitPadTimer) { clearTimeout(hitPadTimer); hitPadTimer = 0; }
   }
 
   function resetLobby() {
@@ -155,13 +155,28 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     dot.className = `dot${p.away ? ' away' : p.offline ? ' offline' : ''}`;
   }
 
+  // While seats glide across each other, a pointer tap at a crossing pixel could be meant for the
+  // button underneath; ignore the ambiguous tap so a remove or capture never fires on the wrong
+  // player. Keyboard activations (detail === 0) and list-view buttons are unaffected.
+  function isAmbiguousSeatTap(btn, event) {
+    if (!event || event.detail === 0 || !btn.closest('#seats')) return false;
+    const { clientX: x, clientY: y } = event;
+    for (const other of document.querySelectorAll('#seats .seat:not(.gone) .seat-x:not([hidden]), #seats .seat:not(.gone) .seat-cap:not([hidden])')) {
+      if (other === btn) continue;
+      const r = other.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+    return false;
+  }
+
   function makeRemoveButton(cls) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = cls;
     btn.innerHTML = '<svg class="icon"><use href="#i-x" /></svg>';
-    btn.addEventListener('click', () => {
-      if (btn.disabled) return;
+    btn.addEventListener('click', event => {
+      if (btn.disabled || isAmbiguousSeatTap(btn, event)) return;
       const key = btn.dataset.key;
       const room = getRoom();
       // Once the round has started, removing a bot reveals its secret name, so ask first.
@@ -183,7 +198,8 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     btn.type = 'button';
     btn.className = cls;
     btn.innerHTML = '<svg class="icon"><use href="#i-flag" /></svg>';
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', event => {
+      if (isAmbiguousSeatTap(btn, event)) return;
       const key = btn.dataset.key;
       if (btn.dataset.mode === 'undo') { openRelease(key); return; }
       const room = getRoom();
@@ -500,7 +516,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
     const lh = labelHeight(L);
     const activeButtons = [];
-    let moved = Boolean(hitPadFrame);
+    let moved = Boolean(hitPadTimer);
     players.forEach(p => {
       const S = sizes.get(p.key);
       let entry = seatEls.get(p.key);
@@ -568,32 +584,17 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     const settled = buttonHitPads(activeButtons);
     const apply = pads => activeButtons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const scaleOf = () => $('tableInner').getBoundingClientRect().width / 390;
-    const scale = scaleOf();
-    if (!moved || !activeButtons.length || reduced || scale <= 0) {
+    if (!moved || !activeButtons.length || reduced) {
       apply(settled);
       return;
     }
-    const glidePads = s => {
-      const boxes = activeButtons.map(({ el }) => {
-        const r = el.getBoundingClientRect();
-        return { left: r.left / s, top: r.top / s, right: r.right / s, bottom: r.bottom / s };
-      });
-      return buttonHitPads(boxes).map((pad, i) => Math.min(pad, settled[i]));
-    };
-    apply(glidePads(scale));
-    const start = performance.now();
-    const tick = () => {
-      hitPadFrame = 0;
-      const s = scaleOf();
-      if (s <= 0 || performance.now() - start >= 750) {
-        apply(settled);
-        return;
-      }
-      apply(glidePads(s));
-      hitPadFrame = requestAnimationFrame(tick);
-    };
-    hitPadFrame = requestAnimationFrame(tick);
+    // Collapse expanded hit pads while seats glide so a moving button cannot intercept a neighbor's tap,
+    // then restore the settled pads once the 700 ms glide finishes without per-frame layout reads.
+    activeButtons.forEach(btn => btn.el.style.setProperty('--hit-pad', '0px'));
+    hitPadTimer = setTimeout(() => {
+      hitPadTimer = 0;
+      apply(settled);
+    }, 750);
   }
 
   function setCaptureButton(btn, p) {
