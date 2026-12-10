@@ -64,7 +64,8 @@ const clashes = (p, q, u, v) => touching(p.variants[u], q.variants[v]);
 // Chooses above or below for every name so that nothing touches, or returns null when no choice
 // does. Each name has two places and each touching pair rules out combinations, so this is
 // 2-satisfiability: settle one name, follow what it forces on the others, and undo if that fails.
-function placeNames(seats) {
+function placeNames(seats, stats) {
+  if (stats) stats.solves += 1;
   const ruledOut = seats.map(() => [[], []]); // [seat][place] -> [other seat, place] pairs
   seats.forEach((p, i) => {
     for (let j = i + 1; j < seats.length; j++) {
@@ -100,9 +101,9 @@ function placeNames(seats) {
 const evenSeats = (L, ring, offset) => Array.from({ length: ring.count }, (_, j) => seatAt(L, (j * 360) / ring.count + offset, ring.R));
 
 // The answer for the given turns: names placed, or cost 1 with the usual places when they cannot be.
-function attempt(L, rings, offsets) {
+function attempt(L, rings, offsets, stats) {
   const seats = rings.flatMap((ring, r) => evenSeats(L, ring, offsets[r]));
-  const place = placeNames(seats);
+  const place = placeNames(seats, stats);
   let next = 0;
   const above = rings.map(ring => {
     const mine = (place || seats.map(seat => seat.first)).slice(next, (next += ring.count));
@@ -116,9 +117,9 @@ function apart(a, b) {
   return a.every(p => b.every(q => !close(p.near, q.near) || [0, 1].some(u => [0, 1].some(v => p.allowed[u] && q.allowed[v] && !clashes(p, q, u, v)))));
 }
 
-// What is known about one layout and one set of ring sizes: each ring's turns on the grid where
-// it does not touch itself (null where it does), which pairs of those turns can sit together, and
-// whether the first few rings, each at a grid turn, can all be given names.
+// What is known about one layout and one set of ring sizes: which turns of each ring on the grid
+// clear themselves (true/false), which pairs of those turns can sit together, and whether the
+// first few rings, each at a grid turn, can all be given names.
 const known = new WeakMap();
 function tableFor(L, rings) {
   if (!known.has(L)) known.set(L, new Map());
@@ -132,18 +133,25 @@ const wrap = (turn, period) => turn - period * Math.round(turn / period); // int
 // rings: [{ count, R, offset }], each ring's evenly spaced seats starting at `offset` degrees.
 // Returns the offsets to use (as close to the given ones as it can manage; cost 0 when nothing
 // touches) and, per ring, whether each seat's name goes above its crest.
-export function clearSeats(L, rings) {
+export function clearSeats(L, rings, stats) {
   const wanted = rings.map(ring => ring.offset);
-  const direct = attempt(L, rings, wanted);
+  const direct = attempt(L, rings, wanted, stats);
   if (direct.cost === 0) return direct;
 
   const table = tableFor(L, rings);
+  const ringSeats = rings.map(() => new Map());
+  const seatsAt = (r, g) => {
+    if (!ringSeats[r].has(g)) ringSeats[r].set(g, evenSeats(L, rings[r], g * STEP));
+    return ringSeats[r].get(g);
+  };
   const candidates = rings.map((ring, r) => {
     const list = [];
     for (let g = 0; g < table.turns[r].length; g++) {
       if (table.turns[r][g] === undefined) {
         const seats = evenSeats(L, ring, g * STEP);
-        table.turns[r][g] = placeNames(seats) && seats;
+        const ok = placeNames(seats, stats) !== null;
+        table.turns[r][g] = ok;
+        if (ok) ringSeats[r].set(g, seats);
       }
       if (table.turns[r][g]) list.push({ g, turn: wrap(g * STEP - wanted[r], 360 / ring.count) });
     }
@@ -151,7 +159,7 @@ export function clearSeats(L, rings) {
   });
   const fits = (r, g, s, h) => {
     const key = ((r * 4 + s) * 256 + g) * 256 + h;
-    if (!table.pairs.has(key)) table.pairs.set(key, apart(table.turns[r][g], table.turns[s][h]));
+    if (!table.pairs.has(key)) table.pairs.set(key, apart(seatsAt(r, g), seatsAt(s, h)));
     return table.pairs.get(key);
   };
 
@@ -160,8 +168,8 @@ export function clearSeats(L, rings) {
   const together = count => {
     const key = chosen.slice(0, count).map(pick => pick.g).join();
     if (!table.sets.has(key)) {
-      const seats = chosen.slice(0, count).flatMap((pick, r) => table.turns[r][pick.g]);
-      table.sets.set(key, placeNames(seats) !== null);
+      const seats = chosen.slice(0, count).flatMap((pick, r) => seatsAt(r, pick.g));
+      table.sets.set(key, placeNames(seats, stats) !== null);
     }
     return table.sets.get(key);
   };
@@ -171,9 +179,10 @@ export function clearSeats(L, rings) {
   let best = null, bestMove = Infinity, limit = 0;
   const chosen = [];
   const visit = (r, move) => {
+    if (stats) stats.steps += 1;
     if (r >= 2 && !together(r)) return;
     if (r === rings.length) {
-      const tried = attempt(L, rings, chosen.map((pick, ring) => wanted[ring] + pick.turn));
+      const tried = attempt(L, rings, chosen.map((pick, ring) => wanted[ring] + pick.turn), stats);
       if (tried.cost === 0) { best = tried; bestMove = move; }
       return;
     }
