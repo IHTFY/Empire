@@ -3,6 +3,7 @@ import { MAX_PLAYERS, OFFLINE_KICK_MS } from '../config.js';
 import { openSheet, closeSheet } from '../sheets.js';
 import { initialOf, botCrest, defaultCrest, parseCrest, crestString, crestSvg } from '../crest.js';
 import { createSeating } from './seating.js';
+import { labelHeight } from './clearance.js';
 import { tableAvatarSizes } from './crest-sizing.js';
 
 // Owns the stable roster order and player DOM elements. It renders snapshots and delegates database actions.
@@ -491,7 +492,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       setTimeout(() => { entry.el.remove(); if (seatEls.get(key) === entry) seatEls.delete(key); }, 420);
     });
 
-    const lh = Math.round(L.f * 1.3);
+    const lh = labelHeight(L);
     players.forEach(p => {
       const S = sizes.get(p.key);
       let entry = seatEls.get(p.key);
@@ -508,17 +509,16 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         entry = { el, avatar: el.querySelector('.avatar'), label: el.querySelector('.seat-label'), x, cap };
         seatEls.set(p.key, entry);
       }
-      const { a, R } = seats.get(p.key);
-      const upper = Math.cos((a * Math.PI) / 180) > 0.05;
+      const { a, R, above } = seats.get(p.key);
       entry.el.style.top = `${cy - S / 2}px`;
       entry.el.style.height = `${S}px`;
       entry.el.style.transform = `rotate(${a.toFixed(2)}deg) translateY(${-R}px) rotate(${(-a).toFixed(2)}deg)`;
       entry.el.classList.toggle('dim', p.away || p.offline);
       entry.el.classList.toggle('captured', p.captured);
       paintAvatar(entry.avatar, p, S);
-      // Names sit on the outer side of each seat so they never cover the center.
+      // Names sit above or below each seat, whichever clears the neighboring seats.
       Object.assign(entry.label.style, {
-        left: `${36 - L.lw / 2}px`, width: `${L.lw}px`, top: `${upper ? -(lh + 3) : S + 3}px`,
+        left: `${36 - L.lw / 2}px`, width: `${L.lw}px`, top: `${above ? -(lh + 3) : S + 3}px`,
         lineHeight: `${lh}px`, fontSize: `${L.f}px`
       });
       entry.label.textContent = p.name;
