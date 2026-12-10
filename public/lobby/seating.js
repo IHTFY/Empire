@@ -9,8 +9,8 @@ import { clearSeats } from './clearance.js';
 
 const LAYOUTS = [
   { R: [148], caps: [11], S: 52, f: 13, lw: 72, disc: 78, room: 15, num: 50, unit: 13, wait: 12 },
-  { R: [164, 96], caps: [13, 12], S: 36, f: 11, lw: 56, disc: 56, room: 12, num: 36, unit: 11, wait: 11 },
-  { R: [166, 114, 62], caps: [14, 10, 6], S: 24, f: 10, lw: 52, disc: 38, room: 10, num: 22, unit: 9, wait: 9 }
+  { R: [164, 100], caps: [13, 12], S: 36, f: 11, lw: 60, disc: 56, room: 12, num: 36, unit: 11, wait: 11 },
+  { R: [166, 118, 62], caps: [14, 10, 6], S: 24, f: 10, lw: 56, disc: 38, room: 10, num: 22, unit: 9, wait: 9 }
 ];
 export const layoutFor = n => LAYOUTS[n <= 11 ? 0 : n <= 22 ? 1 : 2];
 

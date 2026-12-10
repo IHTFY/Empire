@@ -2,10 +2,12 @@
 // pieces of the other seats and of the center disc. Rings may sit at any angle, so a fixed
 // layout cannot promise that; instead each ring is turned a little from where its players
 // already sit, and each name goes above or below its crest, until nothing touches.
+// The turns are tried on a fixed grid and every answer is remembered, so a join, leave, or
+// capture costs a few table lookups once the table has been seen.
 
 const GAP = 2; // clear space kept between pieces, in stage units
 const CELL = 22; // the round remove and capture buttons
-const STEP = 2; // degrees tried when turning a ring
+const STEP = 2; // degrees between the ring turns that are tried
 const STAGE = 390;
 const MID = STAGE / 2;
 
@@ -26,110 +28,169 @@ export function seatBoxes(L, a, R, above, size = L.S) {
   ];
 }
 
-// Total overlap (0 when clear) between two seats' pieces.
-function between(a, b) {
-  let cost = 0;
-  for (const p of a) {
-    for (const q of b) {
-      const across = Math.min(p.right, q.right) - Math.max(p.left, q.left) + GAP;
-      const down = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) + GAP;
-      if (across > 0 && down > 0) cost += 10 + Math.min(across, down);
-    }
-  }
-  return cost;
+// Whether two seats' pieces overlap, with the gap kept between them.
+function touching(a, b) {
+  return a.some(p => b.some(q => Math.min(p.right, q.right) - Math.max(p.left, q.left) + GAP > 0 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) + GAP > 0));
 }
 
-// Overlap of one seat with the stage edge and the center disc.
-function alone(L, boxes) {
-  let cost = 0;
-  for (const p of boxes) {
-    if (p.left < 0 || p.top < 0 || p.right > STAGE || p.bottom > STAGE) cost += 100;
-    if (p.kind === 'crest' || p.kind === 'name') {
-      const near = Math.hypot(Math.max(p.left, Math.min(MID, p.right)) - MID, Math.max(p.top, Math.min(MID, p.bottom)) - MID);
-      if (near < L.disc + GAP) cost += 50 + (L.disc + GAP - near);
-    }
-  }
-  return cost;
-}
-
-// Picks above or below for each name (starting from "outside the ring" and flipping while that helps).
-function placeNames(L, seats) {
-  const variants = seats.map(s => [true, false].map(above => seatBoxes(L, s.a, s.R, above)));
-  const side = seats.map(s => Math.cos(rad(s.a)) > 0.05);
-  const pick = above => (above ? 0 : 1);
-  const of = i => variants[i][pick(side[i])];
-  const costOf = (i, above) => {
-    const mine = variants[i][pick(above)];
-    let cost = alone(L, mine);
-    for (let j = 0; j < seats.length; j++) if (j !== i) cost += between(mine, of(j));
-    return cost;
-  };
-  for (let sweep = 0; sweep < 4; sweep++) {
-    let changed = false;
-    for (let i = 0; i < seats.length; i++) {
-      if (costOf(i, !side[i]) < costOf(i, side[i])) { side[i] = !side[i]; changed = true; }
-    }
-    if (!changed) break;
-  }
-  let cost = 0;
-  for (let i = 0; i < seats.length; i++) {
-    cost += alone(L, of(i));
-    for (let j = i + 1; j < seats.length; j++) cost += between(of(i), of(j));
-  }
-  return { cost, side };
-}
-
-function attempt(L, rings, offsets) {
-  const seats = [];
-  rings.forEach((ring, r) => {
-    for (let j = 0; j < ring.count; j++) seats.push({ a: (j * 360) / ring.count + offsets[r], R: ring.R });
+// Whether a seat's pieces leave the stage or enter the center disc (crest and name only).
+function offTable(L, boxes) {
+  return boxes.some(p => {
+    if (p.left < 0 || p.top < 0 || p.right > STAGE || p.bottom > STAGE) return true;
+    if (p.kind !== 'crest' && p.kind !== 'name') return false;
+    const near = Math.hypot(Math.max(p.left, Math.min(MID, p.right)) - MID, Math.max(p.top, Math.min(MID, p.bottom)) - MID);
+    return near < L.disc + GAP;
   });
-  const { cost, side } = placeNames(L, seats);
-  let next = 0;
-  return { cost, offsets, above: rings.map(ring => side.slice(next, (next += ring.count))) };
 }
 
-const remembered = new Map();
+// A seat with its name above (variant 0) or below (variant 1) the crest.
+function seatAt(L, a, R) {
+  const variants = [true, false].map(above => seatBoxes(L, a, R, above));
+  const boxes = variants.flat();
+  return {
+    variants,
+    allowed: variants.map(parts => !offTable(L, parts)),
+    first: Math.cos(rad(a)) > 0.05 ? 0 : 1, // outside the ring, so names do not crowd the center
+    near: {
+      left: Math.min(...boxes.map(p => p.left)) - GAP, top: Math.min(...boxes.map(p => p.top)) - GAP,
+      right: Math.max(...boxes.map(p => p.right)) + GAP, bottom: Math.max(...boxes.map(p => p.bottom)) + GAP
+    }
+  };
+}
 
-// rings: [{ count, R, offset }], each ring's evenly spaced seats starting at `offset` degrees.
-// Returns the offsets to use (as close to the given ones as it can manage) and, per ring, whether
-// each seat's name goes above its crest.
-export function clearSeats(L, rings) {
-  const key = [L.R.join(','), L.S, L.lw, ...rings.map(ring => `${ring.count}@${Math.round(ring.offset)}`)].join('|');
-  if (remembered.has(key)) return remembered.get(key);
+const close = (p, q) => p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom;
+const clashes = (p, q, u, v) => touching(p.variants[u], q.variants[v]);
 
-  const wanted = rings.map(ring => ring.offset);
-  let best = attempt(L, rings, wanted);
-  // Turn one ring at a time, nearest turns first; a ring repeats itself every 360 / count degrees.
-  for (let pass = 0; pass < 3 && best.cost > 0; pass++) {
-    rings.forEach((ring, r) => {
-      const half = 180 / ring.count;
-      for (let turn = STEP; turn <= half && best.cost > 0; turn += STEP) {
-        for (const sign of [1, -1]) {
-          const offsets = best.offsets.slice();
-          offsets[r] = wanted[r] + sign * turn;
-          const tried = attempt(L, rings, offsets);
-          if (tried.cost < best.cost) best = tried;
+// Chooses above or below for every name so that nothing touches, or returns null when no choice
+// does. Each name has two places and each touching pair rules out combinations, so this is
+// 2-satisfiability: settle one name, follow what it forces on the others, and undo if that fails.
+function placeNames(seats) {
+  const ruledOut = seats.map(() => [[], []]); // [seat][place] -> [other seat, place] pairs
+  seats.forEach((p, i) => {
+    for (let j = i + 1; j < seats.length; j++) {
+      if (!close(p.near, seats[j].near)) continue;
+      for (const u of [0, 1]) {
+        for (const v of [0, 1]) {
+          if (!clashes(p, seats[j], u, v)) continue;
+          ruledOut[i][u].push([j, v]);
+          ruledOut[j][v].push([i, u]);
         }
       }
-    });
+    }
+  });
+  const place = seats.map(() => -1);
+  const settle = (start, at) => {
+    const stack = [[start, at]], done = [];
+    while (stack.length) {
+      const [i, u] = stack.pop();
+      if (place[i] === u) continue;
+      if (place[i] !== -1 || !seats[i].allowed[u]) { done.forEach(k => { place[k] = -1; }); return false; }
+      place[i] = u;
+      done.push(i);
+      for (const [j, v] of ruledOut[i][u]) stack.push([j, 1 - v]);
+    }
+    return true;
+  };
+  for (let i = 0; i < seats.length; i++) {
+    if (place[i] === -1 && !settle(i, seats[i].first) && !settle(i, 1 - seats[i].first)) return null;
   }
-  // Still touching: look at every combination of turns.
-  if (best.cost > 0) {
-    const grid = rings.map(ring => Array.from({ length: Math.ceil(360 / ring.count / STEP) }, (_, i) => i * STEP));
-    const visit = (r, offsets) => {
-      if (best.cost === 0) return;
-      if (r === rings.length) {
-        const tried = attempt(L, rings, offsets);
-        if (tried.cost < best.cost) best = tried;
-        return;
-      }
-      grid[r].forEach(turn => visit(r + 1, offsets.concat(wanted[r] + turn)));
-    };
-    visit(0, []);
-  }
+  return place;
+}
 
-  if (remembered.size > 200) remembered.clear();
-  remembered.set(key, best);
-  return best;
+const evenSeats = (L, ring, offset) => Array.from({ length: ring.count }, (_, j) => seatAt(L, (j * 360) / ring.count + offset, ring.R));
+
+// The answer for the given turns: names placed, or cost 1 with the usual places when they cannot be.
+function attempt(L, rings, offsets) {
+  const seats = rings.flatMap((ring, r) => evenSeats(L, ring, offsets[r]));
+  const place = placeNames(seats);
+  let next = 0;
+  const above = rings.map(ring => {
+    const mine = (place || seats.map(seat => seat.first)).slice(next, (next += ring.count));
+    return mine.map(u => u === 0);
+  });
+  return { cost: place ? 0 : 1, offsets, above };
+}
+
+// Whether the rings' turns can stay as they are, judged on one ring against another.
+function apart(a, b) {
+  return a.every(p => b.every(q => !close(p.near, q.near) || [0, 1].some(u => [0, 1].some(v => p.allowed[u] && q.allowed[v] && !clashes(p, q, u, v)))));
+}
+
+// What is known about one layout and one set of ring sizes: each ring's turns on the grid where
+// it does not touch itself (null where it does), which pairs of those turns can sit together, and
+// whether the first few rings, each at a grid turn, can all be given names.
+const known = new WeakMap();
+function tableFor(L, rings) {
+  if (!known.has(L)) known.set(L, new Map());
+  const key = rings.map(ring => `${ring.count}@${ring.R}`).join('|');
+  if (!known.get(L).has(key)) known.get(L).set(key, { turns: rings.map(ring => new Array(Math.ceil(360 / ring.count / STEP)).fill(undefined)), pairs: new Map(), sets: new Map() });
+  return known.get(L).get(key);
+}
+
+const wrap = (turn, period) => turn - period * Math.round(turn / period); // into [-period / 2, period / 2]
+
+// rings: [{ count, R, offset }], each ring's evenly spaced seats starting at `offset` degrees.
+// Returns the offsets to use (as close to the given ones as it can manage; cost 0 when nothing
+// touches) and, per ring, whether each seat's name goes above its crest.
+export function clearSeats(L, rings) {
+  const wanted = rings.map(ring => ring.offset);
+  const direct = attempt(L, rings, wanted);
+  if (direct.cost === 0) return direct;
+
+  const table = tableFor(L, rings);
+  const candidates = rings.map((ring, r) => {
+    const list = [];
+    for (let g = 0; g < table.turns[r].length; g++) {
+      if (table.turns[r][g] === undefined) {
+        const seats = evenSeats(L, ring, g * STEP);
+        table.turns[r][g] = placeNames(seats) && seats;
+      }
+      if (table.turns[r][g]) list.push({ g, turn: wrap(g * STEP - wanted[r], 360 / ring.count) });
+    }
+    return list.sort((a, b) => Math.abs(a.turn) - Math.abs(b.turn));
+  });
+  const fits = (r, g, s, h) => {
+    const key = ((r * 4 + s) * 256 + g) * 256 + h;
+    if (!table.pairs.has(key)) table.pairs.set(key, apart(table.turns[r][g], table.turns[s][h]));
+    return table.pairs.get(key);
+  };
+
+  // Whether the first `count` chosen rings can all be named at once; the answer depends only on
+  // which grid turns they sit at, so it is remembered.
+  const together = count => {
+    const key = chosen.slice(0, count).map(pick => pick.g).join();
+    if (!table.sets.has(key)) {
+      const seats = chosen.slice(0, count).flatMap((pick, r) => table.turns[r][pick.g]);
+      table.sets.set(key, placeNames(seats) !== null);
+    }
+    return table.sets.get(key);
+  };
+
+  // Prefer the answer whose biggest turn is smallest (then the smallest turns overall): allow
+  // turns up to a limit, raising the limit one reachable turn at a time until something is clear.
+  let best = null, bestMove = Infinity, limit = 0;
+  const chosen = [];
+  const visit = (r, move) => {
+    if (r >= 2 && !together(r)) return;
+    if (r === rings.length) {
+      const tried = attempt(L, rings, chosen.map((pick, ring) => wanted[ring] + pick.turn));
+      if (tried.cost === 0) { best = tried; bestMove = move; }
+      return;
+    }
+    for (const pick of candidates[r]) {
+      const turn = Math.abs(pick.turn);
+      if (turn > limit || move + turn >= bestMove) break;
+      if (chosen.slice(0, r).every((before, s) => fits(s, before.g, r, pick.g))) {
+        chosen[r] = pick;
+        visit(r + 1, move + turn);
+      }
+    }
+  };
+  const limits = [...new Set(candidates.flatMap(list => list.map(pick => Math.abs(pick.turn))))].sort((a, b) => a - b);
+  for (const next of limits) {
+    limit = next;
+    visit(0, 0);
+    if (best) return best;
+  }
+  return direct;
 }
