@@ -1,4 +1,4 @@
-/* global document, window */
+/* global document, window, MutationObserver */
 const { chromium } = require('playwright');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const root = path.join(__dirname, '../public');
 
-test('A player who leaves the table and comes straight back keeps one seat', async t => {
+async function openLobby(t) {
   const server = createServer(async (req, res) => {
     try {
       const name = new URL(req.url, 'http://x').pathname;
@@ -37,6 +37,12 @@ test('A player who leaves the table and comes straight back keeps one seat', asy
       window.lobby.render();
     };
   });
+  t.after(() => assert.deepEqual(errors, []));
+  return page;
+}
+
+test('A player who leaves the table and comes straight back keeps one seat', async t => {
+  const page = await openLobby(t);
   const labels = () => page.locator('#seats .seat-label').evaluateAll(els => els.map(el => el.textContent).sort());
 
   await page.evaluate(() => window.seat(['sage', 'quinn']));
@@ -48,5 +54,54 @@ test('A player who leaves the table and comes straight back keeps one seat', asy
   await page.evaluate(() => window.lobby.render());
   assert.deepEqual(await labels(), ['Quinn', 'Sage']);
   assert.equal(await page.evaluate(() => window.lobby.getSeats().size), 2);
-  assert.deepEqual(errors, []);
+});
+
+test('Table joins preserve unchanged roster content and keep the hidden list current', async t => {
+  const page = await openLobby(t);
+  const result = await page.evaluate(() => {
+    const { lobby } = window;
+    window.seat(['sage']);
+    const seat = lobby.getSeats().get('sage');
+    const row = lobby.getRows().get('sage').el;
+    const name = row.querySelector('.row-name');
+    const seatText = seat.label.firstChild;
+    const rowText = name.firstChild;
+    let measurements = 0;
+    const measure = row.getBoundingClientRect.bind(row);
+    row.getBoundingClientRect = () => { measurements++; return measure(); };
+    const observer = new MutationObserver(() => {});
+    observer.observe(row, { attributes: true, childList: true, subtree: true });
+    observer.observe(seat.avatar, { attributes: true, childList: true, subtree: true });
+
+    window.seat(['sage', 'quinn']);
+    const unchangedContent = observer.takeRecords().length === 0;
+    observer.disconnect();
+    const preservedText = seat.label.firstChild === seatText && name.firstChild === rowText;
+    window.room.users.sage.real = 'Sam';
+    lobby.render();
+    const hiddenMeasurements = measurements;
+    const names = [...document.querySelectorAll('#nameList .row-name')].map(el => el.textContent);
+    document.querySelector('#tableView').hidden = true;
+    document.querySelector('#listView').hidden = false;
+    window.room.captures = { sage: { leader: 'quinn', via: 'sage' } };
+    lobby.render();
+    return {
+      unchangedContent,
+      preservedText,
+      hiddenMeasurements,
+      measuredVisibleList: measurements > hiddenMeasurements,
+      seatName: seat.label.textContent,
+      names,
+      rankedNames: [...document.querySelectorAll('#nameList .row-name')].map(el => el.textContent)
+    };
+  });
+  assert.deepEqual(result, {
+    unchangedContent: true,
+    preservedText: true,
+    hiddenMeasurements: 0,
+    measuredVisibleList: true,
+    seatName: 'Sam',
+    names: ['Sam', 'Quinn'],
+    rankedNames: ['Quinn', 'Sam']
+  });
 });

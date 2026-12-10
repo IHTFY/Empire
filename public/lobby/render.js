@@ -6,9 +6,16 @@ import { createSeating } from './seating.js';
 import { labelHeight, buttonHitPads } from './clearance.js';
 import { tableAvatarSizes } from './crest-sizing.js';
 
+const SEAT_GLIDE_MS = 700;
+const RESIZE_DURATION = '.12s';
+const RING_RESIZE_DURATIONS = `${RESIZE_DURATION}, ${RESIZE_DURATION}, ${RESIZE_DURATION}, ${RESIZE_DURATION}, .7s, .7s`;
+
 // Owns the stable roster order and player DOM elements. It renders snapshots and delegates database actions.
 export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, removeWatcher, capturePlayer, claimCapture, dropClaim, releasePlayer, onCapture }) {
   const startButton = $('revealSecrets');
+  const tableCenter = $('tableCenter');
+  tableCenter.style.transitionDuration = RING_RESIZE_DURATIONS;
+  for (const child of tableCenter.children) child.style.transitionDuration = RESIZE_DURATION;
   const colors = ['#4F63D9', '#0E8A74', '#B5487A', '#C0662B', '#6D4FC2', '#2E7FB8', '#8A7A12', '#A8433F'];
   const { rollNumber, toast } = ui;
   const seating = createSeating();
@@ -17,6 +24,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   const attached = new Map(); // captured player -> leader already seated beside
   const seatEls = new Map();
   const rowEls = new Map();
+  const renderedPlayers = new Map();
 
   let seenCaptured = null;
   let hitPadTimer = 0;
@@ -38,6 +46,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     rowEls.forEach(({ el }) => el.remove());
     seatEls.clear();
     rowEls.clear();
+    renderedPlayers.clear();
   }
 
   function colorFor(key) {
@@ -97,6 +106,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     const claim = !leader && room.locked ? claimOn(room, key) : null;
     if (claim) status = `Captured by ${room.users[claim.leader].real}?`;
     if (leader) status = `Captured by ${leaderUser.real}`;
+    const crest = leader ? crestFor(leader, leaderUser) : crestFor(key, user);
     return {
       key, bot, you, offline, away, leader,
       captured: Boolean(leader),
@@ -107,7 +117,8 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       name: user.real,
       status,
       color: bot ? '#2B3170' : offline ? '#3A3E63' : colorFor(key),
-      crest: leader ? crestFor(leader, leaderUser) : crestFor(key, user),
+      crest,
+      crestKey: crest ? crestString(crest) : '',
       removable: !you && (bot || (offline && Date.now() - seen.lastSeen > OFFLINE_KICK_MS))
     };
   }
@@ -121,40 +132,50 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     return Math.round(base * (1 + growth * (1 - 1 / Math.sqrt(p.size || 1))));
   }
 
-  function paintAvatar(avatar, p, size) {
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function sizeAvatar(avatar, size) {
+    avatar.style.width = `${size}px`;
+    avatar.style.height = `${size}px`;
+    avatar.style.fontSize = `${Math.round(size * 0.46)}px`;
+  }
+
+  function paintAvatar(avatar, p, replayFlashes) {
     avatar.style.background = p.crest ? '' : p.color;
     avatar.classList.toggle('has-crest', Boolean(p.crest));
     const slot = avatar.querySelector('.crest-slot');
-    const drawn = p.crest ? [crestString(p.crest), p.name, p.you].join('|') : '';
+    const letter = initialOf(p.name);
+    const drawn = p.crest ? [p.crestKey, letter, p.you].join('|') : '';
     // A newly captured player takes on their leader's look with a flash.
     const empire = p.leader || '';
     if (avatar.dataset.empire !== undefined && avatar.dataset.empire !== empire && empire) {
-      avatar.classList.remove('captured-in');
-      void avatar.offsetWidth;
-      avatar.classList.add('captured-in');
+      if (avatar.classList.contains('captured-in')) {
+        avatar.classList.remove('captured-in');
+        replayFlashes.push(avatar);
+      } else {
+        avatar.classList.add('captured-in');
+      }
     }
-    avatar.dataset.empire = empire;
+    if (avatar.dataset.empire !== empire) avatar.dataset.empire = empire;
     const badge = avatar.querySelector('.empire-badge');
     badge.hidden = !p.size;
-    badge.textContent = p.size || '';
+    setText(badge, p.size ? String(p.size) : '');
     badge.title = p.size ? `Empire of ${p.size}` : '';
     if (slot.dataset.drawn !== drawn) {
       slot.dataset.drawn = drawn;
-      slot.innerHTML = p.crest ? crestSvg(p.crest, { letter: initialOf(p.name), ring: p.you }) : '';
-    }
-    if (size) {
-      avatar.style.width = `${size}px`;
-      avatar.style.height = `${size}px`;
-      avatar.style.fontSize = `${Math.round(size * 0.46)}px`;
+      slot.innerHTML = p.crest ? crestSvg(p.crest, { letter, ring: p.you }) : '';
     }
     avatar.classList.toggle('is-bot', p.bot);
     avatar.classList.toggle('is-offline', p.offline);
     avatar.classList.toggle('is-you', p.you);
-    avatar.querySelector('.initial').textContent = p.bot ? '' : [...p.name][0].toUpperCase();
+    setText(avatar.querySelector('.initial'), p.bot ? '' : [...p.name][0].toUpperCase());
     avatar.querySelector('.bot-icon').style.display = p.bot ? '' : 'none';
     const dot = avatar.querySelector('.dot');
     dot.hidden = p.bot;
-    dot.className = `dot${p.away ? ' away' : p.offline ? ' offline' : ''}`;
+    dot.classList.toggle('away', Boolean(p.away));
+    dot.classList.toggle('offline', Boolean(p.offline));
   }
 
   // While seats glide across each other, a pointer tap at a crossing pixel could be meant for the
@@ -342,6 +363,10 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
     const empires = empiresOf(room);
     const players = order.map(key => playerInfo(key, room.users[key], empires));
+    const changedPlayers = new Set(players.filter(player => {
+      const previous = renderedPlayers.get(player.key);
+      return !previous || Object.keys(player).some(field => field !== 'crest' && player[field] !== previous[field]);
+    }));
     announceCaptures(room);
     promptClaims(room);
     const count = players.length;
@@ -383,15 +408,15 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     $('generateName').classList.toggle('is-disabled', room.locked);
     $('generateName').title = room.locked ? 'Names are set for this round' : '';
     const preparing = room.state === 'shuffling';
-    $('revealLabel').textContent = preparing ? 'Getting voices ready' : 'Reveal the names';
+    setText($('revealLabel'), preparing ? 'Getting voices ready' : 'Reveal the names');
     if (preparing) startButton.querySelector('.spinner').hidden = false;
     $('revealIcon').setAttribute('href', room.locked ? '#i-refresh' : '#i-play');
     startButton.classList.toggle('btn-quiet', room.locked);
 
     rollNumber($('playerCount'), count);
-    $('tableCenter').querySelector('.tc-unit').textContent = count === 1 ? 'player' : 'players';
-    $('waitingText').textContent = waitingText;
-    $('listSummary').textContent = `${count} player${count === 1 ? '' : 's'} · ${waitingText.toLowerCase()}`;
+    setText(tableCenter.querySelector('.tc-unit'), count === 1 ? 'player' : 'players');
+    setText($('waitingText'), waitingText);
+    setText($('listSummary'), `${count} player${count === 1 ? '' : 's'} · ${waitingText.toLowerCase()}`);
     startButton.classList.toggle('is-disabled', (!room.locked && count < 2) || isRevealing() || preparing);
     $('generateName').disabled = count >= MAX_PLAYERS;
 
@@ -401,8 +426,15 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     const population = player => player.bot ? 0 : empires.size[player.key];
     const listed = players.filter(p => !p.captured).sort((a, b) => population(b) - population(a) || rank(a.key) - rank(b.key))
       .flatMap(leader => [leader, ...players.filter(p => p.leader === leader.key).sort((a, b) => rank(a.key) - rank(b.key))]);
-    renderTable(players);
-    renderList(listed);
+    const replayFlashes = [];
+    renderTable(players, changedPlayers, replayFlashes);
+    renderList(listed, changedPlayers, replayFlashes);
+    if (replayFlashes.length) {
+      void $('lobbyScreen').offsetWidth;
+      replayFlashes.forEach(avatar => avatar.classList.add('captured-in'));
+    }
+    renderedPlayers.clear();
+    players.forEach(player => renderedPlayers.set(player.key, player));
   }
 
   function announceCaptures(room) {
@@ -468,7 +500,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     apply(wait, chosen);
   }
 
-  function renderTable(players) {
+  function renderTable(players, changedPlayers, replayFlashes) {
     // A captured player takes a seat right beside their leader, once.
     players.forEach(p => {
       if (!p.leader) attached.delete(p.key);
@@ -491,6 +523,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       if (!g) {
         g = document.createElement('div');
         g.className = 'ring-guide';
+        g.style.transitionDuration = RING_RESIZE_DURATIONS;
         Object.assign(g.style, { left: `${cx - R}px`, top: `${cy - R}px`, width: `${2 * R}px`, height: `${2 * R}px`, opacity: '0', transform: 'scale(.85)' });
         guides.appendChild(g);
         void g.offsetWidth; // Establish the entrance state before transitioning.
@@ -498,7 +531,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       Object.assign(g.style, { left: `${cx - R}px`, top: `${cy - R}px`, width: `${2 * R}px`, height: `${2 * R}px`, opacity: String(1 - r * 0.25), transform: 'none' });
     });
 
-    const center = $('tableCenter');
+    const center = tableCenter;
     Object.assign(center.style, { left: `${cx - L.disc}px`, top: `${cy - L.disc}px`, width: `${2 * L.disc}px`, height: `${2 * L.disc}px` });
     center.querySelector('.tc-count').style.fontSize = `${L.num}px`;
     center.querySelector('.tc-unit').style.fontSize = `${L.unit}px`;
@@ -530,10 +563,19 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         el.innerHTML = `<div class="seat-inner">${avatarHtml()}<span class="seat-label"></span></div>`;
         const x = makeRemoveButton('seat-x');
         const cap = makeCaptureButton('seat-cap');
+        const avatar = el.querySelector('.avatar');
+        const label = el.querySelector('.seat-label');
+        // Keep the longer orbital glide. Finish layout-changing transitions
+        // together so the label and buttons track the resizing crest.
+        el.style.transitionDuration = `${SEAT_GLIDE_MS}ms, ${RESIZE_DURATION}, ${RESIZE_DURATION}, .5s`;
+        avatar.style.transitionDuration = `${RESIZE_DURATION}, ${RESIZE_DURATION}, ${RESIZE_DURATION}, .5s, .5s`;
+        label.style.transitionDuration = RESIZE_DURATION;
+        x.style.transitionDuration = RESIZE_DURATION;
+        cap.style.transitionDuration = RESIZE_DURATION;
         el.querySelector('.seat-inner').append(x, cap);
         container.appendChild(el);
         setTimeout(() => el.classList.remove('pop'), 600);
-        entry = { el, avatar: el.querySelector('.avatar'), label: el.querySelector('.seat-label'), x, cap };
+        entry = { el, avatar, label, x, cap };
         seatEls.set(p.key, entry);
       }
       const { a, R, above } = seats.get(p.key);
@@ -543,37 +585,43 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       const nextXLeft = `${36 + S / 2 - 12}px`;
       const nextCapLeft = `${36 - S / 2 - 10}px`;
       const geom = `${nextTransform}|${nextTop}|${nextHeight}|${nextXLeft}|${nextCapLeft}`;
-      if (!fresh && entry.geom !== geom) moved = true;
-      entry.geom = geom;
-      entry.el.style.top = nextTop;
-      entry.el.style.height = nextHeight;
-      entry.el.style.transform = nextTransform;
-      entry.el.classList.toggle('dim', p.away || p.offline);
-      entry.el.classList.toggle('captured', p.captured);
-      paintAvatar(entry.avatar, p, S);
-      // Names sit above or below each seat, whichever clears the neighboring seats.
-      // Below-seat labels anchor to 100% + 3px so they follow an animating crest height,
-      // and side flips snap top so the label does not slide through the crest.
-      const labelTop = above ? `${-(lh + 3)}px` : 'calc(100% + 3px)';
-      if (entry.above !== undefined && entry.above !== above) {
-        entry.label.style.transition = 'none';
-        entry.label.style.top = labelTop;
-        void entry.label.offsetWidth;
-        entry.label.style.transition = '';
+      if (entry.geom !== geom) {
+        if (!fresh) moved = true;
+        entry.geom = geom;
+        entry.el.style.top = nextTop;
+        entry.el.style.height = nextHeight;
+        entry.el.style.transform = nextTransform;
+        entry.x.style.left = nextXLeft;
+        entry.cap.style.left = nextCapLeft;
       }
-      entry.above = above;
-      Object.assign(entry.label.style, {
-        left: `${36 - L.lw / 2}px`, width: `${L.lw}px`, top: labelTop,
-        lineHeight: `${lh}px`, fontSize: `${L.f}px`
-      });
-      entry.label.textContent = p.name;
-      entry.label.classList.toggle('you', p.you);
-      entry.x.hidden = !p.removable;
-      entry.x.dataset.key = p.key;
-      entry.x.setAttribute('aria-label', `Remove ${p.name}`);
-      entry.x.style.left = nextXLeft;
-      setCaptureButton(entry.cap, p);
-      entry.cap.style.left = nextCapLeft;
+      if (entry.size !== S) {
+        entry.size = S;
+        sizeAvatar(entry.avatar, S);
+      }
+      // Anchor the label edge nearest the crest so it tracks the crest height
+      // and its own line height as they animate. Switching anchors snaps the
+      // label to the other side because an inset cannot transition to or from auto.
+      if (entry.layout !== L || entry.above !== above) {
+        entry.layout = L;
+        entry.above = above;
+        Object.assign(entry.label.style, {
+          left: `${36 - L.lw / 2}px`, width: `${L.lw}px`,
+          top: above ? 'auto' : 'calc(100% + 3px)',
+          bottom: above ? 'calc(100% + 3px)' : 'auto',
+          lineHeight: `${lh}px`, fontSize: `${L.f}px`
+        });
+      }
+      if (fresh || changedPlayers.has(p)) {
+        entry.el.classList.toggle('dim', p.away || p.offline);
+        entry.el.classList.toggle('captured', p.captured);
+        paintAvatar(entry.avatar, p, replayFlashes);
+        setText(entry.label, p.name);
+        entry.label.classList.toggle('you', p.you);
+        entry.x.hidden = !p.removable;
+        entry.x.dataset.key = p.key;
+        entry.x.setAttribute('aria-label', `Remove ${p.name}`);
+        setCaptureButton(entry.cap, p);
+      }
       const rad = (a * Math.PI) / 180;
       const sx = cx + R * Math.sin(rad);
       const sy = cy - R * Math.cos(rad);
@@ -607,7 +655,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         const latest = pendingHitPads;
         pendingHitPads = null;
         if (latest) apply(latest.buttons, latest.pads);
-      }, 750);
+      }, SEAT_GLIDE_MS + 50);
     }
   }
 
@@ -623,13 +671,15 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
   const rowGap = list => parseFloat(getComputedStyle(list).rowGap) || 0;
 
-  function renderList(players) {
+  function renderList(players, changedPlayers, replayFlashes) {
     const list = $('nameList');
     const live = new Set(players.map(p => p.key));
     // Remember where every row is, so rows that shift (when a player leaves or joins)
     // glide to their new place instead of jumping.
     const before = new Map();
-    rowEls.forEach(entry => { if (!entry.leaving) before.set(entry.el, entry.el.getBoundingClientRect().top); });
+    if (!$('listView').hidden && !$('lobbyScreen').hidden) {
+      rowEls.forEach(entry => { if (!entry.leaving) before.set(entry.el, entry.el.getBoundingClientRect().top); });
+    }
     rowEls.forEach((entry, key) => {
       if (live.has(key) || entry.leaving) return;
       entry.leaving = true;
@@ -650,10 +700,12 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       setTimeout(close, 600);
       el.classList.add('gone');
     });
-    const liveRows = () => [...list.children].filter(row => !row.classList.contains('gone'));
-    players.forEach((p, i) => {
+    let nextRow = list.firstElementChild;
+    players.forEach(p => {
+      while (nextRow?.classList.contains('gone')) nextRow = nextRow.nextElementSibling;
       let entry = rowEls.get(p.key);
       if (entry && entry.leaving) { entry.el.remove(); rowEls.delete(p.key); entry = null; }
+      const fresh = !entry;
       if (!entry) {
         const el = document.createElement('li');
         el.className = 'row pop';
@@ -668,16 +720,18 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         entry = { el, avatar: el.querySelector('.avatar'), x, cap };
         rowEls.set(p.key, entry);
       }
-      const here = liveRows()[i];
-      if (here !== entry.el) list.insertBefore(entry.el, here || null);
+      if (nextRow === entry.el) nextRow = nextRow.nextElementSibling;
+      else list.insertBefore(entry.el, nextRow);
+      if (!fresh && !changedPlayers.has(p)) return;
       entry.el.classList.toggle('you', p.you);
       entry.el.classList.toggle('offline', p.offline);
       entry.el.classList.toggle('dim', p.away || p.offline);
       entry.el.classList.toggle('captured', p.captured);
-      paintAvatar(entry.avatar, p, avatarSize(p, 38, 0.25));
+      sizeAvatar(entry.avatar, avatarSize(p, 38, 0.25));
+      paintAvatar(entry.avatar, p, replayFlashes);
       setCaptureButton(entry.cap, p);
-      entry.el.querySelector('.row-name').textContent = p.name;
-      entry.el.querySelector('.row-status').textContent = p.status;
+      setText(entry.el.querySelector('.row-name'), p.name);
+      setText(entry.el.querySelector('.row-status'), p.status);
       entry.x.hidden = !p.removable;
       entry.x.dataset.key = p.key;
       entry.x.setAttribute('aria-label', `Remove ${p.name}`);
