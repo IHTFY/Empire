@@ -1,15 +1,18 @@
 import { MAX_PLAYERS } from '../config.js';
+import { clearSeats } from './clearance.js';
 
 // Senate table: players sit around the table clockwise; past 11 players a second
 // (then third) inner ring opens. Seats per ring are proportional to the ring's size,
-// so everyone gets about the same shoulder room, and no ring has fewer than 3.
+// so everyone gets about the same shoulder room, and no ring has fewer than 3. Ring sizes,
+// crests, and names shrink as the table fills so that no two seats touch (clearance.js turns
+// the rings and moves names above or below their crests to make that so at every size).
 
 const LAYOUTS = [
-  { R: [132], caps: [11], S: 52, f: 13, lw: 72, disc: 78, room: 15, num: 50, unit: 13, wait: 12 },
-  { R: [148, 88], caps: [14, 8], S: 40, f: 11, lw: 64, disc: 56, room: 12, num: 36, unit: 11, wait: 11 },
-  { R: [164, 116, 70], caps: [16, 11, 6], S: 30, f: 10, lw: 52, disc: 44, room: 10, num: 26, unit: 10, wait: 10 }
+  { R: [148], caps: [11], S: 52, f: 13, lw: 72, disc: 78, room: 15, num: 50, unit: 13, wait: 12 },
+  { R: [164, 100], caps: [13, 12], S: 36, f: 11, lw: 60, disc: 56, room: 12, num: 36, unit: 11, wait: 11 },
+  { R: [166, 118, 62], caps: [14, 10, 6], S: 24, f: 10, lw: 56, disc: 38, room: 10, num: 22, unit: 9, wait: 9 }
 ];
-const layoutFor = n => LAYOUTS[n <= 11 ? 0 : n <= 22 ? 1 : 2];
+export const layoutFor = n => LAYOUTS[n <= 11 ? 0 : n <= 22 ? 1 : 2];
 
 function share(n, R, caps) {
   const k = R.length;
@@ -32,7 +35,7 @@ function share(n, R, caps) {
 }
 // Precomputed seats per ring for every room size.
 const SEATING = Array.from({ length: MAX_PLAYERS + 1 }, (_, n) => share(n, layoutFor(n).R, layoutFor(n).caps));
-const seatsFor = n => (n <= MAX_PLAYERS ? SEATING[n] : share(n, layoutFor(n).R, layoutFor(n).R.map(() => Infinity)));
+export const seatsFor = n => (n <= MAX_PLAYERS ? SEATING[n] : share(n, layoutFor(n).R, layoutFor(n).R.map(() => Infinity)));
 
 const norm = a => ((a % 360) + 360) % 360;
 const circDist = (a, b) => { const d = Math.abs(norm(a) - norm(b)); return Math.min(d, 360 - d); };
@@ -84,7 +87,7 @@ export function createSeating() {
       rings[under].push(pick);
     }
 
-    const seats = new Map();
+    const plans = [];
     rings.forEach((members, r) => {
       const c = members.length;
       if (!c) return;
@@ -103,13 +106,18 @@ export function createSeating() {
         sx += Math.cos(d);
         sy += Math.sin(d);
       });
-      const offset = sx || sy ? (Math.atan2(sy, sx) * 180) / Math.PI : 0;
+      plans.push({ r, sorted, step, offset: sx || sy ? (Math.atan2(sy, sx) * 180) / Math.PI : 0 });
+    });
+    // Turn the rings a little further, and move names, only where seats would otherwise touch.
+    const clear = clearSeats(L, plans.map(({ r, sorted, offset }) => ({ count: sorted.length, R: L.R[r], offset })));
+    const seats = new Map();
+    plans.forEach(({ r, sorted, step }, p) => {
       sorted.forEach((id, j) => {
-        let a = j * step + offset;
+        let a = j * step + clear.offsets[p];
         a += 360 * Math.round((seatAngle.get(id) - a) / 360); // take the short way round
         seatAngle.set(id, a);
         seatRing.set(id, r);
-        seats.set(id, { a, R: L.R[r] });
+        seats.set(id, { a, R: L.R[r], above: clear.above[p][j] });
       });
     });
     return { L, seats };

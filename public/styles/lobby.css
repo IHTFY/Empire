@@ -65,12 +65,13 @@
 .tc-wait { font-weight: 700; color: var(--gold); line-height: 1.2; margin-top: 2px; }
 
 .seat {
-  position: absolute; left: 159px; top: 0; width: 72px;
+  position: absolute; left: 159px; top: 0; width: 72px; pointer-events: none;
   transition: transform .7s var(--glide), top .7s var(--glide), height .7s var(--glide), opacity .5s ease;
 }
 .seat-inner { position: relative; width: 72px; height: 100%; display: flex; justify-content: center; }
 .seat.pop .seat-inner { animation: pop .5s var(--ease) both; }
 .seat.gone .seat-inner { animation: gone .4s cubic-bezier(.5, 0, .75, 0) both; }
+.seat:not(.gone) .seat-x, .seat:not(.gone) .seat-cap { pointer-events: auto; }
 @keyframes pop { 0% { opacity: 0; transform: scale(.2); } 65% { opacity: 1; transform: scale(1.12); } 100% { opacity: 1; transform: scale(1); } }
 @keyframes gone { to { opacity: 0; transform: scale(.2); } }
 .seat.dim { opacity: .55; }
@@ -109,7 +110,7 @@
   display: flex; align-items: center; justify-content: center;
 }
 .seat-x { transition: left .7s var(--glide); }
-.seat-x::before { content: ''; position: absolute; inset: -11px; }
+.seat-x::before { content: ''; position: absolute; inset: calc(-1 * var(--hit-pad, 11px)); }
 .seat-x .icon { width: 10px; height: 10px; }
 
 .list-view { display: flex; flex-direction: column; gap: 10px; min-height: 0; animation: fade .35s ease both; }
@@ -166,7 +167,7 @@
   border: 2px solid var(--bg); background: var(--gold); color: var(--bg);
   display: flex; align-items: center; justify-content: center; transition: left .7s var(--glide);
 }
-.seat-cap::before { content: ''; position: absolute; inset: -11px; }
+.seat-cap::before { content: ''; position: absolute; inset: calc(-1 * var(--hit-pad, 11px)); }
 .seat-cap .icon { width: 11px; height: 11px; }
 .row-cap { width: 44px; height: 44px; flex-shrink: 0; margin: -4px 0; border-radius: 12px; border: none; background: rgba(255, 255, 255, .06); color: var(--gold); display: flex; align-items: center; justify-content: center; }
 .row-cap .icon { width: 16px; height: 16px; }

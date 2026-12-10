@@ -33,3 +33,24 @@ test('growth respects the stage edge and table center without shrinking ordinary
   assert.equal(tableAvatarSizes(players, seats, { S: 30, disc: 44 }, () => 100).get('leader'), 46);
   assert.equal(tableAvatarSizes(players, seats, { S: 30, disc: 44 }, () => 30).get('leader'), 30);
 });
+
+test('a grown leader keeps its label inside the stage and clear of neighbors', async () => {
+  const { tableAvatarSizes } = await import('../public/lobby/crest-sizing.js');
+  const { createSeating } = await import('../public/lobby/seating.js');
+  const { labelHeight } = await import('../public/lobby/clearance.js');
+  const seating = createSeating();
+  const ids = ['p0', 'p1', 'p2', 'p3'];
+  seating.assign(ids);
+  for (const captured of ['p0', 'p1', 'p3']) seating.attach(captured, 'p2');
+  const { L, seats } = seating.assign(ids);
+  const players = ids.map(key => ({ key, capturable: key !== 'p2', direct: key !== 'p2' }));
+  const sizes = tableAvatarSizes(players, seats, L, p => (p.key === 'p2' ? 96 : L.S));
+  const leaderSize = sizes.get('p2');
+  const seat = seats.get('p2');
+  const y = 195 - Math.cos(seat.a * Math.PI / 180) * seat.R;
+  const lh = labelHeight(L);
+  const top = seat.above ? y - leaderSize / 2 - lh - 3 : y + leaderSize / 2 + 3;
+  const bottom = top + lh;
+  assert.ok(top >= 0, `leader label top ${top} left the top edge`);
+  assert.ok(bottom <= 390, `leader label bottom ${bottom} left the bottom edge`);
+});
