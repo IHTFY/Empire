@@ -3,7 +3,7 @@ import { MAX_PLAYERS, OFFLINE_KICK_MS } from '../config.js';
 import { openSheet, closeSheet } from '../sheets.js';
 import { initialOf, botCrest, defaultCrest, parseCrest, crestString, crestSvg } from '../crest.js';
 import { createSeating } from './seating.js';
-import { labelHeight } from './clearance.js';
+import { labelHeight, buttonHitPads } from './clearance.js';
 import { tableAvatarSizes } from './crest-sizing.js';
 
 // Owns the stable roster order and player DOM elements. It renders snapshots and delegates database actions.
@@ -493,6 +493,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     });
 
     const lh = labelHeight(L);
+    const activeButtons = [];
     players.forEach(p => {
       const S = sizes.get(p.key);
       let entry = seatEls.get(p.key);
@@ -517,8 +518,17 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       entry.el.classList.toggle('captured', p.captured);
       paintAvatar(entry.avatar, p, S);
       // Names sit above or below each seat, whichever clears the neighboring seats.
+      // When a seat's name switches sides, snap top so it does not slide through the crest.
+      const labelTop = `${above ? -(lh + 3) : S + 3}px`;
+      if (entry.above !== undefined && entry.above !== above) {
+        entry.label.style.transition = 'none';
+        entry.label.style.top = labelTop;
+        void entry.label.offsetWidth;
+        entry.label.style.transition = '';
+      }
+      entry.above = above;
       Object.assign(entry.label.style, {
-        left: `${36 - L.lw / 2}px`, width: `${L.lw}px`, top: `${above ? -(lh + 3) : S + 3}px`,
+        left: `${36 - L.lw / 2}px`, width: `${L.lw}px`, top: labelTop,
         lineHeight: `${lh}px`, fontSize: `${L.f}px`
       });
       entry.label.textContent = p.name;
@@ -529,7 +539,14 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       entry.x.style.left = `${36 + S / 2 - 12}px`;
       setCaptureButton(entry.cap, p);
       entry.cap.style.left = `${36 - S / 2 - 10}px`;
+      const rad = (a * Math.PI) / 180;
+      const sx = cx + R * Math.sin(rad);
+      const sy = cy - R * Math.cos(rad);
+      if (!entry.x.hidden) activeButtons.push({ el: entry.x, left: sx + S / 2 - 12, top: sy - S / 2 - 6, right: sx + S / 2 + 10, bottom: sy - S / 2 + 16 });
+      if (!entry.cap.hidden) activeButtons.push({ el: entry.cap, left: sx - S / 2 - 10, top: sy - S / 2 - 6, right: sx - S / 2 + 12, bottom: sy - S / 2 + 16 });
     });
+    const pads = buttonHitPads(activeButtons);
+    activeButtons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
   }
 
   function setCaptureButton(btn, p) {

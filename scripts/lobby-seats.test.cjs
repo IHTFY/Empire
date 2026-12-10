@@ -89,3 +89,118 @@ test('Seats never overlap each other and stay inside the table, however many pla
     assert.deepEqual(errors, []);
   }
 });
+
+test('Visible seat buttons are never intercepted by a neighboring button hit area, grown leader labels stay on the table, and label side flips do not glide across crests', async t => {
+  const server = createServer(async (req, res) => {
+    try {
+      const name = new URL(req.url, 'http://x').pathname;
+      let body = await readFile(path.join(root, name === '/' ? 'index.html' : name));
+      if (name === '/') body = body.toString().replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+      const types = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+      res.writeHead(200, { 'Content-Type': types[path.extname(name)] || 'text/html' }).end(body);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  // 1. Hit-area check on 27- and 30-player locked tables with offline players (both Capture and Remove visible).
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const hitResult = await page.evaluate(async NAMES => {
+    const { createLobby } = await import('/lobby/render.js');
+    document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
+    window.room = { id: 'hit', state: 'waiting', locked: true, host: 'p0', users: {}, presence: {}, captures: {} };
+    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    const intercepted = [];
+    for (const count of [27, 30]) {
+      window.room.users = Object.fromEntries(Array.from({ length: count }, (_, i) => ['p' + i, { real: NAMES[i % NAMES.length], clan: 'x' }]));
+      window.room.presence = Object.fromEntries(Array.from({ length: count }, (_, i) => ['p' + i, { online: i % 2 === 0 }]));
+      lobby.render();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const buttons = [...document.querySelectorAll('#seats .seat-x, #seats .seat-cap')].filter(el => !el.hidden && getComputedStyle(el).display !== 'none');
+      for (const btn of buttons) {
+        const box = btn.getBoundingClientRect();
+        const points = [
+          [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
+          [box.left + 2, box.top + 2],
+          [box.right - 2, box.top + 2],
+          [box.left + 2, box.bottom - 2],
+          [box.right - 2, box.bottom - 2]
+        ];
+        for (const [px, py] of points) {
+          const hit = document.elementFromPoint(px, py);
+          if (!hit || !btn.contains(hit)) {
+            intercepted.push(`${count}p ${btn.className}[${btn.dataset.key}] hit ${hit ? `${hit.className}[${hit.dataset?.key}]` : 'null'}`);
+            break;
+          }
+        }
+      }
+    }
+    return intercepted;
+  }, NAMES);
+  assert.deepEqual(hitResult, [], 'neighboring button hit area intercepted a visible button');
+
+  // 2. Grown leader in a 4-player game keeps its label inside the table.
+  const leaderResult = await page.evaluate(async () => {
+    const { createLobby } = await import('/lobby/render.js');
+    window.room = {
+      id: 'grow', state: 'waiting', locked: true, host: 'p0',
+      users: { p0: { real: 'Roseanne', clan: 'x' }, p1: { real: 'Marybelle', clan: 'x' }, p2: { real: 'Lilian', clan: 'x' }, p3: { real: 'Taryn', clan: 'x' } },
+      presence: { p0: { online: true }, p1: { online: true }, p2: { online: true }, p3: { online: true } },
+      captures: {}
+    };
+    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p2', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    lobby.render();
+    for (const victim of ['p0', 'p1', 'p3']) {
+      window.room.captures[victim] = { by: 'p2', at: Date.now() };
+      lobby.render();
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const view = document.querySelector('#tableView').getBoundingClientRect();
+    const outside = [...document.querySelectorAll('#seats .seat-label')].filter(el => {
+      const box = el.getBoundingClientRect();
+      return box.left < view.left - 0.5 || box.right > view.right + 0.5 || box.top < view.top - 0.5 || box.bottom > view.bottom + 0.5;
+    }).map(el => el.textContent);
+    return outside;
+  });
+  assert.deepEqual(leaderResult, [], 'grown leader label left the table');
+
+  // 3. Label side flip snaps top without transitioning through the crest.
+  const animPage = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  t.after(() => animPage.close());
+  await animPage.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
+  await animPage.goto(`http://127.0.0.1:${server.address().port}/`);
+  const flipResult = await animPage.evaluate(async NAMES => {
+    const { createLobby } = await import('/lobby/render.js');
+    document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
+    window.room = { id: 'flip', state: 'waiting', locked: false, users: {}, presence: {}, captures: {} };
+    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    const prevTop = new Map();
+    let flips = 0;
+    const animatedTopFlips = [];
+    for (let n = 1; n <= 16; n++) {
+      window.room.users['p' + (n - 1)] = { real: NAMES[(n - 1) % NAMES.length], clan: 'x', fakeBadge: n > 1 };
+      window.room.presence['p' + (n - 1)] = { online: true };
+      lobby.render();
+      document.querySelectorAll('#seats .seat').forEach(seat => {
+        const key = seat.querySelector('.seat-x')?.dataset.key;
+        const label = seat.querySelector('.seat-label');
+        const nextTop = parseFloat(label.style.top);
+        const before = prevTop.get(key);
+        if (before !== undefined && Math.sign(before) !== Math.sign(nextTop)) {
+          flips += 1;
+          const topAnims = label.getAnimations().filter(a => a.transitionProperty === 'top');
+          if (topAnims.length) animatedTopFlips.push(`${n}p ${key}`);
+        }
+        prevTop.set(key, nextTop);
+      });
+    }
+    return { flips, animatedTopFlips };
+  }, NAMES);
+  assert.ok(flipResult.flips > 0, 'expected at least one label side flip across 1..16 joins');
+  assert.deepEqual(flipResult.animatedTopFlips, [], 'label top transitioned across the crest on a side flip');
+});

@@ -139,3 +139,22 @@ test('joins between leaves stay within one step of their ring', async () => {
   assert.ok(worstSteps <= MIXED_STEPS, `${worstSteps} steps`);
   assert.ok(worstDegrees <= MIXED_DEGREES, `${worstDegrees} degrees`);
 });
+
+test('buttonHitPads keeps neighboring expanded hit areas apart while preserving sparse 44px targets', async () => {
+  const m = await load('hit-pads');
+  assert.deepEqual(m.buttonHitPads([{ left: 100, top: 100, right: 122, bottom: 122 }]), [11]);
+  // Two buttons 4 px apart: protrusion is (pad - 2) per side, so hit boxes never touch.
+  const close = [
+    { left: 100, top: 100, right: 122, bottom: 122 },
+    { left: 126, top: 100, right: 148, bottom: 122 }
+  ];
+  const closePads = m.buttonHitPads(close);
+  assert.deepEqual(closePads, [3, 3]);
+  // Two buttons touching on the same seat (gap 0): pad <= 2 so neither ::before extends past its border box.
+  const touching = [
+    { left: 100, top: 100, right: 122, bottom: 122 },
+    { left: 122, top: 100, right: 144, bottom: 122 }
+  ];
+  const touchingPads = m.buttonHitPads(touching);
+  assert.ok(touchingPads.every(p => p <= 2), `expected pad <= 2, got ${touchingPads}`);
+});

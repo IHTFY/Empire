@@ -7,12 +7,32 @@
 
 const GAP = 2; // clear space kept between pieces, in stage units
 const CELL = 22; // the round remove and capture buttons
+const MAX_HIT_PAD = 11; // expanded touch target inset around a 22px button in lobby.css
+const BTN_BORDER = 2; // .seat-x and .seat-cap have a 2px border; ::before inset starts at the padding box
 const STEP = 2; // degrees between the ring turns that are tried
 const STAGE = 390;
 const MID = STAGE / 2;
 
 const rad = d => (d * Math.PI) / 180;
 export const labelHeight = L => Math.round(L.f * 1.3);
+
+// Returns the largest CSS inset padding (in 0..MAX_HIT_PAD) for each active button so no
+// button's expanded ::before hit area touches another active button's hit area or visible circle.
+export function buttonHitPads(buttons) {
+  return buttons.map((a, i) => {
+    let minGap = Infinity;
+    for (let j = 0; j < buttons.length; j++) {
+      if (i === j) continue;
+      const b = buttons[j];
+      const dx = Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right));
+      const dy = Math.max(0, Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom));
+      minGap = Math.min(minGap, Math.max(dx, dy));
+    }
+    if (!Number.isFinite(minGap)) return MAX_HIT_PAD;
+    // Leave at least 1 stage px between neighboring hit areas to stay clear after viewport scaling.
+    return Math.min(MAX_HIT_PAD, Math.max(0, Math.floor((minGap - 1) / 2) + BTN_BORDER));
+  });
+}
 
 // The pieces of one seat in stage coordinates, matching how the lobby places them.
 export function seatBoxes(L, a, R, above, size = L.S) {
