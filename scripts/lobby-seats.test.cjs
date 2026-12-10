@@ -248,4 +248,78 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
   assert.deepEqual(animResult.animatedTopFlips, [], 'label top transitioned across the crest on a side flip');
   assert.deepEqual(animResult.crestOverlaps, [], 'flipped label overlapped its own crest during height transition');
   assert.deepEqual(animResult.glideIntercepted, [], 'neighboring hit area intercepted a button during the 23p leave glide');
+
+  // 4. During rapid joins, tapping a button's center never removes a different player,
+  //    even when two buttons briefly cross each other mid-glide.
+  const crossPage = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  t.after(() => crossPage.close());
+  await crossPage.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
+  await crossPage.goto(`http://127.0.0.1:${server.address().port}/`);
+  const crossResult = await crossPage.evaluate(async NAMES => {
+    const { createLobby } = await import('/lobby/render.js');
+    document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
+    window.room = { id: 'cross', state: 'waiting', locked: false, host: 'p0', users: {}, presence: {}, captures: {} };
+    const kicked = [];
+    const lobby = createLobby({
+      getRoom: () => window.room, getUid: () => 'p0',
+      ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} },
+      isRevealing: () => false,
+      removePlayer(key, done) { kicked.push(key); done(); }
+    });
+    for (let i = 0; i < 2; i++) {
+      window.room.users['p' + i] = { real: NAMES[i % NAMES.length], clan: 'x', fakeBadge: i > 0 };
+      window.room.presence['p' + i] = { online: true };
+    }
+    lobby.render();
+    let testedNonOverlap = 0;
+    const wrongKicks = [];
+    for (let i = 2; i < 16; i++) {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      window.room.users['p' + i] = { real: NAMES[i % NAMES.length], clan: 'x', fakeBadge: true };
+      window.room.presence['p' + i] = { online: true };
+      lobby.render();
+      await new Promise(resolve => window.requestAnimationFrame(resolve));
+      const buttons = [...document.querySelectorAll('#seats .seat:not(.gone) .seat-x:not([hidden])')];
+      for (const btn of buttons) {
+        const r = btn.getBoundingClientRect();
+        const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+        const hit = document.elementFromPoint(cx, cy)?.closest('button');
+        if (!hit || hit.disabled) continue;
+        const before = kicked.length;
+        hit.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: cx, clientY: cy }));
+        const removed = kicked[before];
+        if (hit === btn) {
+          if (removed === btn.dataset.key) testedNonOverlap += 1;
+        } else if (removed && removed !== btn.dataset.key) {
+          wrongKicks.push(`${i}p intended=${btn.dataset.key} kicked=${removed}`);
+        }
+      }
+    }
+    // Deterministic overlap check: place two enabled buttons on the exact same coordinates and tap their center.
+    const seats = [...document.querySelectorAll('#seats .seat:not(.gone)')].filter(el => !el.querySelector('.seat-x').hidden);
+    const [firstSeat, secondSeat] = seats;
+    const firstBtn = firstSeat.querySelector('.seat-x');
+    const secondBtn = secondSeat.querySelector('.seat-x');
+    firstSeat.style.transition = 'none';
+    firstBtn.style.transition = 'none';
+    secondSeat.style.transition = 'none';
+    secondSeat.style.transform = firstSeat.style.transform;
+    secondSeat.style.top = firstSeat.style.top;
+    secondBtn.style.transition = 'none';
+    secondBtn.style.left = firstBtn.style.left;
+    void secondBtn.offsetWidth;
+    const r = firstBtn.getBoundingClientRect();
+    const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    const topHit = document.elementFromPoint(cx, cy)?.closest('button');
+    const deterministicHit = Boolean(topHit && !topHit.disabled && (topHit === firstBtn || topHit === secondBtn));
+    const beforeDet = kicked.length;
+    if (deterministicHit) {
+      topHit.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: cx, clientY: cy }));
+      if (kicked.length > beforeDet) wrongKicks.push(`deterministic overlap kicked=${kicked[beforeDet]}`);
+    }
+    return { testedNonOverlap, deterministicHit, wrongKicks };
+  }, NAMES);
+  assert.ok(crossResult.testedNonOverlap > 0, 'expected non-overlapping glide taps to remove the tapped player');
+  assert.equal(crossResult.deterministicHit, true, 'expected the forced overlap tap to hit one of the two enabled buttons');
+  assert.deepEqual(crossResult.wrongKicks, [], 'tapping a button center during a join glide removed a different player');
 });
