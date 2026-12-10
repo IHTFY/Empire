@@ -542,7 +542,9 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       const nextTransform = `rotate(${a.toFixed(2)}deg) translateY(${-R}px) rotate(${(-a).toFixed(2)}deg)`;
       const nextXLeft = `${36 + S / 2 - 12}px`;
       const nextCapLeft = `${36 - S / 2 - 10}px`;
-      if (!fresh && (entry.el.style.transform !== nextTransform || entry.el.style.top !== nextTop || entry.el.style.height !== nextHeight || entry.x.style.left !== nextXLeft || entry.cap.style.left !== nextCapLeft)) moved = true;
+      const geom = `${nextTransform}|${nextTop}|${nextHeight}|${nextXLeft}|${nextCapLeft}`;
+      if (!fresh && entry.geom !== geom) moved = true;
+      entry.geom = geom;
       entry.el.style.top = nextTop;
       entry.el.style.height = nextHeight;
       entry.el.style.transform = nextTransform;
