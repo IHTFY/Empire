@@ -200,3 +200,135 @@ test('Changed player state repaints both table and list views and replays captur
     secondLeaderBadge: ['2', true]
   });
 });
+
+test('Mid-glide buttons stay at 0px hit-pad even when the glide starts or passes through 0 active buttons', async t => {
+  const page = await openLobby(t);
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:00Z'));
+
+  const visiblePads = () => page.evaluate(() =>
+    [...document.querySelectorAll('#seats .seat:not(.gone) .seat-x, #seats .seat:not(.gone) .seat-cap')]
+      .filter(el => !el.hidden)
+      .map(el => el.style.getPropertyValue('--hit-pad'))
+  );
+
+  // 1. Unlocked human lobby: glide begins with 0 active buttons, then locking shows capture flags mid-glide.
+  await page.evaluate(() => {
+    window.room.locked = false;
+    window.room.captures = {};
+    window.seat(['sage', 'quinn']);
+    window.seat(['sage', 'quinn', 'riley']);
+  });
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.room.locked = true;
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), ['0px', '0px', '0px'], 'capture flags appearing mid-glide must start at 0px');
+  await page.clock.runFor(500);
+  assert.deepEqual(await visiblePads(), ['0px', '0px', '0px'], 'hit pads must remain 0px until the glide finishes');
+  await page.clock.runFor(100);
+  assert.deepEqual(await visiblePads(), ['11px', '11px', '11px'], 'hit pads must settle once the glide finishes');
+
+  // 2. Glide starts with an offline kick button, drops to 0 buttons mid-glide, then buttons reappear mid-glide.
+  await page.evaluate(() => {
+    window.lobby.reset();
+    window.room.locked = false;
+    window.room.captures = {};
+    window.room.users = {
+      sage: { real: 'Sage', clan: 'Sage' },
+      quinn: { real: 'Quinn', clan: 'Quinn' }
+    };
+    window.room.presence = {
+      sage: { online: true },
+      quinn: { online: false, lastSeen: 0 }
+    };
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), ['11px'], 'initial settled kick button starts at 11px');
+  await page.evaluate(() => {
+    window.room.users.riley = { real: 'Riley', clan: 'Riley' };
+    window.room.presence.riley = { online: true };
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), ['0px'], 'active kick button collapses to 0px when seats glide');
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.room.presence.quinn = { online: true };
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), [], 'all buttons hidden mid-glide');
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.room.presence.quinn = { online: false, lastSeen: 0 };
+    window.room.locked = true;
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), ['0px', '0px', '0px', '0px'], 'reappearing buttons mid-glide must stay at 0px');
+  await page.clock.runFor(300);
+  assert.deepEqual(await visiblePads(), ['0px', '0px', '0px', '0px'], 'reappearing buttons stay at 0px until the original glide finishes');
+  await page.clock.runFor(100);
+  assert.deepEqual(await visiblePads(), ['11px', '11px', '11px', '11px'], 'reappearing buttons settle after the glide finishes');
+
+  // 3. Last bot leaves (gliding seats with 0 remaining active buttons), then host locks mid-glide.
+  await page.evaluate(() => {
+    window.lobby.reset();
+    window.room.locked = false;
+    window.room.captures = {};
+    window.room.users = {
+      sage: { real: 'Sage', clan: 'Sage' },
+      quinn: { real: 'Quinn', clan: 'Quinn' },
+      riley: { real: 'Riley', clan: 'Riley', fakeBadge: true }
+    };
+    window.room.presence = {
+      sage: { online: true },
+      quinn: { online: true },
+      riley: { online: true }
+    };
+    window.lobby.render();
+    delete window.room.users.riley;
+    delete window.room.presence.riley;
+    window.lobby.render();
+  });
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.room.locked = true;
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), ['0px', '0px'], 'buttons appearing after last bot leaves must stay at 0px during glide');
+  await page.clock.runFor(600);
+  assert.deepEqual(await visiblePads(), ['11px', '11px'], 'buttons settle after last-bot leave glide finishes');
+
+  // 4. Buttons disappearing mid-glide clear pendingHitPads without applying stale pads when the timer fires,
+  //    and buttons appearing after the glide finishes get settled pads immediately.
+  await page.evaluate(() => {
+    window.lobby.reset();
+    window.room.locked = false;
+    window.room.captures = {};
+    window.room.users = {
+      sage: { real: 'Sage', clan: 'Sage' },
+      quinn: { real: 'Quinn', clan: 'Quinn' }
+    };
+    window.room.presence = {
+      sage: { online: true },
+      quinn: { online: false, lastSeen: 0 }
+    };
+    window.lobby.render();
+    window.room.users.riley = { real: 'Riley', clan: 'Riley' };
+    window.room.presence.riley = { online: true };
+    window.lobby.render();
+  });
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.room.presence.quinn = { online: true };
+    window.lobby.render();
+  });
+  await page.clock.runFor(600);
+  const hiddenPadAfterTimer = await page.evaluate(() => window.lobby.getSeats().get('quinn').x.style.getPropertyValue('--hit-pad'));
+  assert.equal(hiddenPadAfterTimer, '0px', 'cleared pendingHitPads must not write stale pads to a hidden button');
+  await page.evaluate(() => {
+    window.room.presence.quinn = { online: false, lastSeen: 0 };
+    window.lobby.render();
+  });
+  assert.deepEqual(await visiblePads(), ['11px'], 'buttons appearing after the glide finishes get settled pads immediately');
+});

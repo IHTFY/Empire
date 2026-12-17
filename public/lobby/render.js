@@ -619,22 +619,26 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   }
 
   function syncHitPads(activeButtons, moved) {
-    const settled = buttonHitPads(activeButtons);
     const apply = (buttons, pads) => buttons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!activeButtons.length || reduced) {
+    if (reduced) {
       cancelHitPadSync();
-      apply(activeButtons, settled);
+      if (activeButtons.length) apply(activeButtons, buttonHitPads(activeButtons));
       return;
     }
     if (!moved && !hitPadTimer) {
-      apply(activeButtons, settled);
+      if (activeButtons.length) apply(activeButtons, buttonHitPads(activeButtons));
       return;
     }
     // Collapse expanded hit pads while seats glide so a moving button cannot intercept a neighbor's tap,
     // then restore the latest settled pads once the 700 ms glide finishes without per-frame layout reads.
-    activeButtons.forEach(btn => btn.el.style.setProperty('--hit-pad', '0px'));
-    pendingHitPads = { buttons: activeButtons, pads: settled };
+    // Keep the timer armed even with 0 active buttons so buttons appearing mid-glide stay at 0px.
+    if (activeButtons.length) {
+      activeButtons.forEach(btn => btn.el.style.setProperty('--hit-pad', '0px'));
+      pendingHitPads = { buttons: activeButtons, pads: buttonHitPads(activeButtons) };
+    } else {
+      pendingHitPads = null;
+    }
     if (moved) {
       if (hitPadTimer) clearTimeout(hitPadTimer);
       hitPadTimer = setTimeout(() => {
