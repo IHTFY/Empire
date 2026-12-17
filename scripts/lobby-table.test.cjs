@@ -204,6 +204,7 @@ test('Changed player state repaints both table and list views and replays captur
 test('Mid-glide buttons stay at 0px hit-pad even when the glide starts or passes through 0 active buttons', async t => {
   const page = await openLobby(t);
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:00Z'));
 
   const visiblePads = () => page.evaluate(() =>
     [...document.querySelectorAll('#seats .seat:not(.gone) .seat-x, #seats .seat:not(.gone) .seat-cap')]
