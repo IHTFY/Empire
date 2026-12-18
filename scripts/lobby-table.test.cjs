@@ -1,4 +1,4 @@
-/* global document, window, MutationObserver */
+/* global document, window, MutationObserver, getComputedStyle */
 const { chromium } = require('playwright');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
@@ -104,6 +104,43 @@ test('Table joins preserve unchanged roster content and keep the hidden list cur
     names: ['Sam', 'Quinn'],
     rankedNames: ['Quinn', 'Sam']
   });
+});
+
+test('Capture and remove buttons travel with their avatar while the view morphs', async t => {
+  const page = await openLobby(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const result = await page.evaluate(async () => {
+    const { createLobbyTransitions } = await import('/lobby/transitions.js');
+    const { lobby } = window;
+    window.room.locked = true;
+    window.seat(['sage', 'quinn', 'riley']);
+    window.room.presence.riley = { online: false, lastSeen: 0 };
+    window.room.captures = { sage: { leader: 'quinn', via: 'sage' } };
+    lobby.render();
+    const transitions = createLobbyTransitions({ lobby });
+    const seat = lobby.getSeats().get('sage'), row = lobby.getRows().get('sage');
+    const riley = lobby.getRows().get('riley');
+    const state = () => ({
+      realCapHidden: getComputedStyle(row.cap).visibility === 'hidden',
+      realXHidden: getComputedStyle(riley.x).visibility === 'hidden',
+      layerCaps: document.querySelectorAll('.morph-layer .row-cap').length,
+      layerXs: document.querySelectorAll('.morph-layer .row-x').length,
+      clickable: [...document.querySelectorAll('.row-cap, .seat-cap')].filter(el => el.getBoundingClientRect().width && getComputedStyle(el).visibility !== 'hidden' && el.closest('.morph-layer') === null && !el.closest('[hidden]')).length
+    });
+    const capCount = [...lobby.getRows().values()].filter(entry => !entry.cap.hidden).length;
+    const hasCap = !seat.cap.hidden && !row.cap.hidden;
+    const hasX = !riley.x.hidden;
+    transitions.setView('list');
+    const mid = state();
+    while (document.querySelector('.morph-layer')) await new Promise(r => setTimeout(r, 50));
+    return { hasCap, hasX, capCount, mid, end: state() };
+  });
+  assert.equal(result.hasCap, true);
+  assert.equal(result.hasX, true);
+  assert.deepEqual(result.mid, { realCapHidden: true, realXHidden: true, layerCaps: result.capCount, layerXs: 1, clickable: result.mid.clickable });
+  assert.equal(result.mid.clickable, 0);
+  assert.deepEqual(result.end, { realCapHidden: false, realXHidden: false, layerCaps: 0, layerXs: 0, clickable: result.end.clickable });
+  assert.ok(result.end.clickable > 0);
 });
 
 test('Changed player state repaints both table and list views and replays capture flash', async t => {
