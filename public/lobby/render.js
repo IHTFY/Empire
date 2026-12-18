@@ -16,6 +16,14 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   const { rollNumber, toast } = ui;
   const seating = createSeating();
 
+  // The flash class only drives one run of the animation. Clearing it when the run ends keeps a
+  // view that is hidden and shown again from replaying a capture flash that already played.
+  const clearFlash = event => {
+    if (event.animationName === 'captured-in') event.target.classList.remove('captured-in');
+  };
+  $('seats').addEventListener('animationend', clearFlash);
+  $('nameList').addEventListener('animationend', clearFlash);
+
   let order = [];
   const attached = new Map(); // captured player -> leader already seated beside
   const seatEls = new Map();
@@ -154,6 +162,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         avatar.classList.add('captured-in');
       }
     }
+    if (!empire) avatar.classList.remove('captured-in');
     if (avatar.dataset.empire !== empire) avatar.dataset.empire = empire;
     const badge = avatar.querySelector('.empire-badge');
     badge.hidden = !p.size;
