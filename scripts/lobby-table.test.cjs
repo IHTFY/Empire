@@ -1,4 +1,4 @@
-/* global document, window, MutationObserver, getComputedStyle */
+/* global document, window, MutationObserver, getComputedStyle, requestAnimationFrame */
 const { chromium } = require('playwright');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
@@ -141,6 +141,42 @@ test('Capture and remove buttons travel with their avatar while the view morphs'
   assert.equal(result.mid.clickable, 0);
   assert.deepEqual(result.end, { realCapHidden: false, realXHidden: false, layerCaps: 0, layerXs: 0, clickable: result.end.clickable });
   assert.ok(result.end.clickable > 0);
+});
+
+test('A released player loses the capture flash, and a played flash does not replay when a view is shown again', async t => {
+  const page = await openLobby(t);
+  const flags = () => page.evaluate(() => {
+    const seat = window.lobby.getSeats().get('sage'), row = window.lobby.getRows().get('sage');
+    return [seat.avatar.classList.contains('captured-in'), row.avatar.classList.contains('captured-in')];
+  });
+  await page.evaluate(() => {
+    window.room.locked = true;
+    window.seat(['sage', 'quinn']);
+    window.room.captures = { sage: { leader: 'quinn', via: 'sage' } };
+    window.lobby.render();
+  });
+  assert.deepEqual(await flags(), [true, true]);
+
+  // Undoing the capture clears the class on both views before they are shown again.
+  await page.evaluate(() => { window.room.captures = {}; window.lobby.render(); });
+  assert.deepEqual(await flags(), [false, false]);
+
+  // A capture whose flash has finished drops the class, so hiding and showing a view cannot replay it.
+  await page.evaluate(() => {
+    window.room.captures = { sage: { leader: 'quinn', via: 'sage' } };
+    window.lobby.render();
+  });
+  await page.waitForFunction(() => !window.lobby.getSeats().get('sage').avatar.classList.contains('captured-in'));
+  const replay = await page.evaluate(async () => {
+    const seat = window.lobby.getSeats().get('sage');
+    const byId = id => document.getElementById(id);
+    byId('tableView').hidden = true; byId('listView').hidden = false;
+    await new Promise(r => setTimeout(r, 1100));
+    byId('listView').hidden = true; byId('tableView').hidden = false;
+    await new Promise(r => requestAnimationFrame(r));
+    return seat.avatar.getAnimations().some(a => a.animationName === 'captured-in');
+  });
+  assert.equal(replay, false);
 });
 
 test('Changed player state repaints both table and list views and replays capture flash', async t => {
