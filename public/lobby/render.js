@@ -16,8 +16,8 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   const { rollNumber, toast } = ui;
   const seating = createSeating();
 
-  // The flash class only drives one run of the animation. Clearing it when the run ends keeps a
-  // view that is hidden and shown again from replaying a capture flash that already played.
+  // The flash class only drives one run of the animation, so clear it when the run ends.
+  // Switching views clears it too, since a hidden view's avatar gets no animationend.
   const clearFlash = event => {
     if (event.animationName === 'captured-in') event.target.classList.remove('captured-in');
   };

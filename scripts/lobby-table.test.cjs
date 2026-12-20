@@ -179,6 +179,45 @@ test('A released player loses the capture flash, and a played flash does not rep
   assert.equal(replay, false);
 });
 
+test('Switching views does not replay a capture flash left on the hidden view', async t => {
+  const page = await openLobby(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const playing = await page.evaluate(async () => {
+    const { createLobbyTransitions } = await import('/lobby/transitions.js');
+    const { lobby } = window;
+    window.room.locked = true;
+    window.seat(['sage', 'quinn', 'riley']);
+    const transitions = createLobbyTransitions({ lobby });
+    const flashing = avatar => avatar.getAnimations().some(a => a.animationName === 'captured-in');
+    const capture = leader => {
+      window.room.captures = { sage: { leader, via: 'sage' } };
+      lobby.render();
+    };
+    const result = {};
+    for (const [first, other, leader] of [['table', 'list', 'quinn'], ['list', 'table', 'riley']]) {
+      transitions.setView(first);
+      // The other view is hidden, so its flash never runs or ends.
+      capture(leader);
+      // Let the visible flash finish.
+      await new Promise(r => setTimeout(r, 1100));
+      transitions.setView(other);
+      const avatar = (other === 'list' ? lobby.getRows() : lobby.getSeats()).get('sage').avatar;
+      const copies = [...document.querySelectorAll('.morph-layer .avatar')];
+      await new Promise(r => requestAnimationFrame(r));
+      result[`hidden ${other}`] = [avatar, ...copies].some(flashing);
+    }
+    // A flash cut short by a switch must not start over on the way back.
+    transitions.setView('table');
+    capture('quinn');
+    transitions.setView('list');
+    transitions.setView('table');
+    await new Promise(r => requestAnimationFrame(r));
+    result.interrupted = flashing(lobby.getSeats().get('sage').avatar);
+    return result;
+  });
+  assert.deepEqual(playing, { 'hidden list': false, 'hidden table': false, interrupted: false });
+});
+
 test('Changed player state repaints both table and list views and replays capture flash', async t => {
   const page = await openLobby(t);
   const result = await page.evaluate(() => {
