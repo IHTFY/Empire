@@ -199,7 +199,8 @@ test('Switching views does not replay a capture flash left on the hidden view', 
       // The other view is hidden, so its flash never runs or ends.
       capture(leader);
       // Let the visible flash finish.
-      await new Promise(r => setTimeout(r, 1100));
+      const shown = (first === 'table' ? lobby.getSeats() : lobby.getRows()).get('sage').avatar;
+      await Promise.all(shown.getAnimations().map(a => a.finished));
       transitions.setView(other);
       const avatar = (other === 'list' ? lobby.getRows() : lobby.getSeats()).get('sage').avatar;
       const copies = [...document.querySelectorAll('.morph-layer .avatar')];
@@ -216,6 +217,35 @@ test('Switching views does not replay a capture flash left on the hidden view', 
     return result;
   });
   assert.deepEqual(playing, { 'hidden list': false, 'hidden table': false, interrupted: false });
+});
+
+test('Returning to the lobby does not play a capture flash painted while it was hidden', async t => {
+  const page = await openLobby(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const playing = await page.evaluate(async () => {
+    const { createUI } = await import('/ui.js');
+    const { lobby } = window;
+    const noop = () => {};
+    const ui = createUI({ resetHomeForm: noop, fitTable: noop, refreshLobby: lobby.render, openHome: noop, closeHome: noop });
+    window.room.locked = true;
+    window.seat(['sage', 'quinn', 'riley']);
+    const flashing = () => lobby.getSeats().get('sage').avatar.getAnimations().some(a => a.animationName === 'captured-in');
+    const capture = leader => {
+      window.room.captures = { sage: { leader, via: 'sage' } };
+      lobby.render();
+    };
+    ui.show('setup');
+    capture('quinn');
+    ui.show('lobby');
+    await new Promise(r => requestAnimationFrame(r));
+    const afterReturn = flashing();
+    // Showing the lobby that is already up leaves a live flash running.
+    capture('riley');
+    ui.show('lobby');
+    await new Promise(r => requestAnimationFrame(r));
+    return { afterReturn, live: flashing() };
+  });
+  assert.deepEqual(playing, { afterReturn: false, live: true });
 });
 
 test('Changed player state repaints both table and list views and replays capture flash', async t => {

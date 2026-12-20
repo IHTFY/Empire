@@ -1,4 +1,4 @@
-import { $ } from '../dom.js';
+import { $, dropCaptureFlashes } from '../dom.js';
 import { readStored, writeStored } from '../storage.js';
 
 // Owns view preference and transition animations; roster elements and seating stay with the lobby renderer.
@@ -199,9 +199,7 @@ export function createLobbyTransitions({ lobby }) {
   function setView(next) {
     if (morph) morph.finish();
     const from = view;
-    // A hidden view's capture flash gets no animationend, whether it was hidden when the
-    // capture happened or partway through. Drop it so switching views cannot play it late.
-    document.querySelectorAll('.avatar.captured-in').forEach(avatar => avatar.classList.remove('captured-in'));
+    dropCaptureFlashes();
     const animate = next !== from && !reduceMotion.matches && !$('lobbyScreen').hidden;
     const before = animate ? snapshot(from) : null;
     const ghost = animate && from === 'table' ? tableGhost() : null;
