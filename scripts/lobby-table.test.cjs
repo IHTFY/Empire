@@ -179,6 +179,75 @@ test('A released player loses the capture flash, and a played flash does not rep
   assert.equal(replay, false);
 });
 
+test('Switching views does not replay a capture flash left on the hidden view', async t => {
+  const page = await openLobby(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const playing = await page.evaluate(async () => {
+    const { createLobbyTransitions } = await import('/lobby/transitions.js');
+    const { lobby } = window;
+    window.room.locked = true;
+    window.seat(['sage', 'quinn', 'riley']);
+    const transitions = createLobbyTransitions({ lobby });
+    const flashing = avatar => avatar.getAnimations().some(a => a.animationName === 'captured-in');
+    const capture = leader => {
+      window.room.captures = { sage: { leader, via: 'sage' } };
+      lobby.render();
+    };
+    const result = {};
+    for (const [first, other, leader] of [['table', 'list', 'quinn'], ['list', 'table', 'riley']]) {
+      transitions.setView(first);
+      // The other view is hidden, so its flash never runs or ends.
+      capture(leader);
+      // Let the visible flash finish.
+      const shown = (first === 'table' ? lobby.getSeats() : lobby.getRows()).get('sage').avatar;
+      await Promise.all(shown.getAnimations().map(a => a.finished));
+      transitions.setView(other);
+      const avatar = (other === 'list' ? lobby.getRows() : lobby.getSeats()).get('sage').avatar;
+      const copies = [...document.querySelectorAll('.morph-layer .avatar')];
+      await new Promise(r => requestAnimationFrame(r));
+      result[`hidden ${other}`] = [avatar, ...copies].some(flashing);
+    }
+    // A flash cut short by a switch must not start over on the way back.
+    transitions.setView('table');
+    capture('quinn');
+    transitions.setView('list');
+    transitions.setView('table');
+    await new Promise(r => requestAnimationFrame(r));
+    result.interrupted = flashing(lobby.getSeats().get('sage').avatar);
+    return result;
+  });
+  assert.deepEqual(playing, { 'hidden list': false, 'hidden table': false, interrupted: false });
+});
+
+test('Returning to the lobby does not play a capture flash painted while it was hidden', async t => {
+  const page = await openLobby(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const playing = await page.evaluate(async () => {
+    const { createUI } = await import('/ui.js');
+    const { lobby } = window;
+    const noop = () => {};
+    const ui = createUI({ resetHomeForm: noop, fitTable: noop, refreshLobby: lobby.render, openHome: noop, closeHome: noop });
+    window.room.locked = true;
+    window.seat(['sage', 'quinn', 'riley']);
+    const flashing = () => lobby.getSeats().get('sage').avatar.getAnimations().some(a => a.animationName === 'captured-in');
+    const capture = leader => {
+      window.room.captures = { sage: { leader, via: 'sage' } };
+      lobby.render();
+    };
+    ui.show('setup');
+    capture('quinn');
+    ui.show('lobby');
+    await new Promise(r => requestAnimationFrame(r));
+    const afterReturn = flashing();
+    // Showing the lobby that is already up leaves a live flash running.
+    capture('riley');
+    ui.show('lobby');
+    await new Promise(r => requestAnimationFrame(r));
+    return { afterReturn, live: flashing() };
+  });
+  assert.deepEqual(playing, { afterReturn: false, live: true });
+});
+
 test('Changed player state repaints both table and list views and replays capture flash', async t => {
   const page = await openLobby(t);
   const result = await page.evaluate(() => {
