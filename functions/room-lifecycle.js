@@ -125,9 +125,10 @@ async function sweepAbandonedRooms(skipId) {
   // Names are read before rooms: a room is created together with its name, so every name
   // read here has its room in the later read unless the room is really gone.
   const roomNames = (await db.ref('roomNames').once('value')).val() || {};
-  const [gamesSnap, seenSnap, voiceSnap, voiceNameSnap] = await Promise.all([
+  const [gamesSnap, seenSnap, voiceSnap, voiceNameSnap, spentSnap] = await Promise.all([
     db.ref('games').once('value'), db.ref('meta/seen').once('value'),
-    db.ref(`${VOICE_DIR}/used`).once('value'), db.ref('meta/voiceName').once('value')
+    db.ref(`${VOICE_DIR}/used`).once('value'), db.ref('meta/voiceName').once('value'),
+    db.ref('meta/spent').once('value')
   ]);
   const games = gamesSnap.val() || {};
   const seen = seenSnap.val() || {};
@@ -149,6 +150,12 @@ async function sweepAbandonedRooms(skipId) {
       updates[`${VOICE_DIR}/cache/${key}`] = null;
       updates[`${VOICE_DIR}/used/${key}`] = null;
     }
+  });
+
+  // What players and rooms spent on recordings is only needed for the current day.
+  const today = new Date(now).toISOString().slice(0, 10);
+  Object.keys(spentSnap.val() || {}).forEach(day => {
+    if (day < today) updates[`meta/spent/${day}`] = null;
   });
 
   const candidates = [];
