@@ -1,5 +1,5 @@
 import { $ } from './dom.js';
-import { MAX_PLAYERS } from './config.js';
+import { MAX_PLAYERS, ROOM_FULL } from './config.js';
 
 // Owns lazily loaded word lists and bot creation.
 export function createBots({ db, getRoom, getUid, toast }) {
@@ -33,11 +33,13 @@ export function createBots({ db, getRoom, getUid, toast }) {
     return pendingLists;
   }
 
+  const isFull = () => Object.keys(getRoom().users).length >= MAX_PLAYERS;
+
   // Whether this player can still add a bot to the room the click started in.
   function canAdd(code) {
     const room = getRoom();
     return room.id === code && room.state === 'waiting' && !room.locked
-      && Boolean(room.users[getUid()]) && Object.keys(room.users).length < MAX_PLAYERS;
+      && Boolean(room.users[getUid()]) && !isFull();
   }
 
   $('generateName').addEventListener('click', async () => {
@@ -68,7 +70,7 @@ export function createBots({ db, getRoom, getUid, toast }) {
           [`secrets/${fakeID}`]: fakeSecret
         });
       } catch {
-        if (getRoom().id === code) toast('Could not add the bot. Try again.');
+        if (getRoom().id === code) toast(isFull() ? ROOM_FULL : 'Could not add the bot. Try again.');
       }
     } finally {
       adding = false;

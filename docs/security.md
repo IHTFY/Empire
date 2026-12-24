@@ -11,5 +11,3 @@ The design is sound in each case below; each item would make it tighter. The gam
 - **The legacy `users/<id>/fake` field is still accepted, and anyone in the room can read it.** Pages from before secrets moved to `/secrets` send the player's own secret there. Fix: stop accepting it (rules) and stop reading it (`functions/reveal.js`) once no page that old can still be open.
 - **The `secrets` delete branch has no membership check.** The third clause of `secrets/$userId` `.write` lets anyone delete a secret whose `users` entry is removed in the same write. It is harmless today, since removing that entry needs its own permission. Fix: add the same membership condition as the other clauses.
 - **Hosting sets no security headers, and the deploy workflow's actions are pinned by tag.** `firebase.json` has no content security policy or framing policy. The actions in `.github/workflows/firebase-deploy.yml`, including the ones that receive the deploy key, are pinned to tags, not commit hashes. Fix: add the headers, and pin the actions by commit.
-
-Tracked separately: #144 (text-to-speech allowance), #145 (player limit enforced only in the page), #158 (capture consent).

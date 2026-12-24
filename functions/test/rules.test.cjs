@@ -485,3 +485,53 @@ test('members claim a capture that the captured empire confirms or declines', as
   await seed('claims-early', { locked: false });
   await assert.rejects(alice.ref('games/claims-early/claims/bob').set({ leader: 'alice', by: 'alice' }), /permission/i);
 });
+
+const crowd = (humans, bots = 0) => Object.fromEntries([
+  ...Array.from({ length: humans }, (_, i) => [i < 2 ? ['alice', 'bob'][i] : `player${i}`, player(`Player ${i}`)]),
+  ...Array.from({ length: bots }, (_, i) => [`-${String(i).padStart(19, '0')}`, { ...player(`Bot ${i}`), fakeBadge: true }])
+]);
+
+test('a full room refuses new players and bots, and those in it can still change or leave', async () => {
+  const id = 'full-room';
+  const bot = '-NabcdefghijklmnopqX';
+  await seed(id, { users: crowd(25, 5), full: true });
+  const joining = { 'users/outsider': player('Guest'), 'secrets/outsider': 'pear' };
+  const adding = { [`users/${bot}`]: { ...player('Bot'), fakeBadge: true }, [`secrets/${bot}`]: 'robot' };
+  const oldBot = '-0000000000000000000';
+  await assert.rejects(outsider.ref(`games/${id}`).update(joining), /permission/i);
+  await assert.rejects(outsider.ref(`games/${id}/users/outsider`).set(player('Guest')), /permission/i);
+  await assert.rejects(alice.ref(`games/${id}`).update(adding), /permission/i);
+  await assert.rejects(alice.ref(`games/${id}`).update({ ...adding, [`users/${oldBot}`]: null, 'users/alice/real': 'Alicia' }), /permission/i);
+  await Promise.all([outsider, alice].flatMap(db => [null, false].map(value =>
+    assert.rejects(db.ref(`games/${id}/full`).set(value), /permission/i))));
+  // Changing names, a crest, and removing a bot or yourself need no free seat.
+  await alice.ref(`games/${id}`).update({ 'users/alice/real': 'Alicia', 'users/alice/clan': 'Alicia', 'secrets/alice': 'tiger' });
+  await alice.ref(`games/${id}/users/alice/crest`).set('shield.crimson.plain.lion.gold');
+  await alice.ref(`games/${id}`).update({ [`users/${oldBot}`]: null, [`secrets/${oldBot}`]: null });
+  await client('bob', 'bob-full').ref(`games/${id}`).update({ 'users/bob': null, 'secrets/bob': null });
+  // The server clears the mark once a seat is free.
+  await request(`games/${id}/full`, 'DELETE', undefined, true);
+  await outsider.ref(`games/${id}`).update(joining);
+  await alice.ref(`games/${id}`).update(adding);
+});
+
+test('players and bots joining at the same moment leave thirty in the room', async () => {
+  const { harness } = require('./support/functions.cjs');
+  const app = initializeApp({ projectId: namespace, databaseURL: `https://${namespace}.firebaseio.com` }, 'rules-seats');
+  apps.push(app);
+  const database = getDatabase(app);
+  const h = harness({}, {}, { database });
+  await seed('rush', { users: crowd(28) });
+  // Each write reaches the server before the function has run for any of them.
+  const rosters = [crowd(28)];
+  const users = i => i % 3 === 2 ? { [`-${String(i).padStart(19, '0')}`]: { ...player(`Bot ${i}`), fakeBadge: true } } : { [`guest${i}`]: player(`Guest ${i}`) };
+  for (let i = 0; i < 12; i++) rosters.push({ ...rosters.at(-1), ...users(i) });
+  await request('games/rush/users', 'PUT', rosters.at(-1), true);
+  await Promise.all(rosters.slice(1).map((after, i) => h.exports.roomSeats(
+    { before: h.snapshot(rosters[i]), after: h.snapshot(after) }, { params: { gameId: 'rush' } })));
+  const room = (await database.ref('games/rush').once('value')).val();
+  // Everything arrived at once, so exactly the two who came first are the ones who stay.
+  assert.deepEqual(Object.keys(room.users).sort(), Object.keys(rosters[2]).sort());
+  assert.equal(room.full, true);
+  await assert.rejects(outsider.ref('games/rush').update({ 'users/outsider': player('Guest'), 'secrets/outsider': 'pear' }), /permission/i);
+});
