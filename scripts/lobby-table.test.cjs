@@ -47,7 +47,10 @@ test('The test server closes while a connection that sent nothing is still open'
   const accepted = once(server, 'connection');
   const socket = connect(server.address().port, '127.0.0.1');
   await accepted;
-  const closed = await Promise.race([closeServer(server).then(() => true), new Promise(resolve => setTimeout(resolve, 2000, false))]);
+  let timer;
+  const waited = new Promise(resolve => { timer = setTimeout(resolve, 2000, false); });
+  const closed = await Promise.race([closeServer(server).then(() => true), waited]);
+  clearTimeout(timer);
   socket.destroy();
   assert.ok(closed);
 });
