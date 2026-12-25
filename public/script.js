@@ -113,8 +113,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     onCapture: capture => reveal.announceCapture(capture)
   });
   createLobbyTransitions({ lobby });
-  // Refresh offline durations and removal eligibility as time passes.
-  setInterval(lobby.render, 30000);
+  // Refresh offline durations and removal eligibility as time passes, while they can be seen.
+  const refreshVisibleLobby = () => { if (!document.hidden && !$('lobbyScreen').hidden) lobby.render(); };
+  setInterval(refreshVisibleLobby, 30000);
+  document.addEventListener('visibilitychange', refreshVisibleLobby);
   createBots({ db, getRoom, getUid, toast: ui.toast });
   reveal = createReveal({ db, flashNames, getRoom, getUid, audio, ui, refreshLobby: lobby.render });
 

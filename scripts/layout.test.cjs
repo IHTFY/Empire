@@ -1,4 +1,4 @@
-/* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle */
+/* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle, matchMedia, DOMMatrix, Element */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -235,6 +235,110 @@ test('Every game screen contains its panels and scrolls only inside them', async
     await page.waitForTimeout(50);
     assert.equal(await page.locator('#passField').evaluate(el => el.getAnimations().length), 0);
     await page.locator('#modeCreate').click();
+  });
+  await t.test('Accent lava moves by transform alone, covers its button, and pauses on an idle page', async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const lava = await page.evaluate(() => {
+      window.showScreen('homeScreen');
+      const root = document.documentElement;
+      const toggle = document.querySelector('#reverbToggle');
+      const submit = document.querySelector('#roomSubmit');
+      toggle.setAttribute('aria-checked', 'true');
+      document.querySelector('#audioDialog').showModal();
+      const states = () => [getComputedStyle(submit, '::before').animationPlayState, getComputedStyle(toggle).animationPlayState];
+      root.classList.remove('idle');
+      const awake = states();
+      root.classList.add('idle');
+      const idle = states();
+      root.classList.remove('idle');
+      const animations = submit.getAnimations({ subtree: true }).filter(animation => animation.animationName === 'lava');
+      const animated = animations.flatMap(animation => animation.effect.getKeyframes())
+        .flatMap(frame => Object.keys(frame).filter(key => !['offset', 'computedOffset', 'easing', 'composite'].includes(key)));
+      const ends = [0, 7000].map(time => {
+        animations.forEach(animation => { animation.pause(); animation.currentTime = time; });
+        const surface = getComputedStyle(submit, '::before');
+        const left = new DOMMatrix(surface.transform).e;
+        return { left, right: left + parseFloat(surface.width) - submit.clientWidth };
+      });
+      animations.forEach(animation => animation.play());
+      const switchAnimation = getComputedStyle(toggle).animationName;
+      submit.style.transition = 'none';
+      const shine = [getComputedStyle(submit).boxShadow, getComputedStyle(submit, '::after').boxShadow];
+      submit.classList.add('is-disabled');
+      const disabledShine = getComputedStyle(submit, '::after').boxShadow;
+      submit.classList.remove('is-disabled');
+      submit.style.transition = '';
+      document.querySelector('#audioDialog').close();
+      return { awake, idle, animated: [...new Set(animated)], ends, switchAnimation, shine, disabledShine };
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.deepEqual(lava.awake, ['running', 'running']);
+    assert.deepEqual(lava.idle, ['paused', 'paused']);
+    assert.deepEqual(lava.animated, ['transform']);
+    assert(Math.abs(lava.ends[0].left) < .5 && Math.abs(lava.ends[1].right) < .5, `The lava should stop flush with each edge: ${JSON.stringify(lava.ends)}`);
+    assert.equal(lava.switchAnimation, 'switch-lava');
+    assert.match(lava.shine[0], /inset/);
+    assert.equal(lava.shine[1], lava.shine[0]);
+    assert.equal(lava.disabledShine, 'none');
+  });
+  await t.test('Reveal text gets the same size as a 2 px step-down search, in few measurements', async () => {
+    // A transition, even the .01ms one of reduced motion, makes a new font size read back as the old one.
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.eliminated-stage .reveal-name, .eliminated-who')].map(word => getComputedStyle(word).transitionProperty).filter(property => property !== 'none')), []);
+    const results = [];
+    for (const [motion, width, height] of [['no-preference',320,568], ['no-preference',390,844], ['no-preference',390,400], ['no-preference',480,280], ['no-preference',844,390], ['no-preference',1440,900], ['no-preference',2560,1440], ['reduce',320,568], ['reduce',480,280]]) {
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.setViewportSize({ width, height });
+      results.push(...await page.evaluate(() => {
+        // The specification: step each word down by 2 px until it fits, then all of them until the stage fits.
+        const stepDown = (screen, stage, words) => {
+          const style = getComputedStyle(stage);
+          const room = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          for (const word of words) {
+            word.style.fontSize = '';
+            word.classList.remove('wrap');
+            let size = parseFloat(getComputedStyle(word).fontSize);
+            while (word.scrollWidth > room && size > 36) word.style.fontSize = `${size = Math.max(36, size - 2)}px`;
+            if (word.scrollWidth > room) word.classList.add('wrap');
+          }
+          const sizes = words.map(word => parseFloat(getComputedStyle(word).fontSize));
+          while (stage.getBoundingClientRect().height > screen.clientHeight - 32 && sizes.some(size => size > 12)) {
+            words.forEach((word, i) => { if (sizes[i] > 12) word.style.fontSize = `${sizes[i] = Math.max(12, sizes[i] - 2)}px`; });
+          }
+        };
+        const width = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth');
+        const measureHeight = Element.prototype.getBoundingClientRect;
+        const results = [];
+        const motion = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'no-preference';
+        const names = ['Io', 'Napoleon Bonaparte', 'Supercalifragilisticexpialidocious', 'W'.repeat(60), 'A very long secret name '.repeat(8).trim()];
+        for (const id of ['revealScreen', 'eliminatedScreen', 'captureScreen']) {
+          window.showScreen(id);
+          const screen = document.getElementById(id);
+          if (id === 'revealScreen') document.querySelector('#revealStage').innerHTML = '<div class="reveal-name display"></div>';
+          const stage = screen.querySelector('.eliminated-stage, .reveal-stage');
+          const words = [...screen.querySelectorAll('.reveal-name, .eliminated-who')];
+          for (const name of names) {
+            words.forEach(word => { word.textContent = name; });
+            const read = () => words.map(word => `${getComputedStyle(word).fontSize}${word.classList.contains('wrap') ? ' wrap' : ''}`).join(', ');
+            stepDown(screen, stage, words);
+            const expected = read();
+            let measurements = 0;
+            Object.defineProperty(Element.prototype, 'scrollWidth', { ...width, get() { measurements++; return width.get.call(this); } });
+            Element.prototype.getBoundingClientRect = function () { measurements++; return measureHeight.call(this); };
+            window.fitRevealText(screen);
+            Object.defineProperty(Element.prototype, 'scrollWidth', width);
+            Element.prototype.getBoundingClientRect = measureHeight;
+            results.push({ at: `${motion} ${innerWidth}x${innerHeight} ${id} "${name.slice(0, 40)}"`, expected, actual: read(), measurements });
+          }
+        }
+        return results;
+      }));
+    }
+    for (const { at, expected, actual, measurements } of results) {
+      assert.equal(actual, expected, at);
+      assert(measurements <= 30, `${at} took ${measurements} measurements`);
+    }
+    assert(new Set(results.map(result => result.expected)).size > 10, 'The cases should reach many different sizes');
   });
   await t.test('Rotation preserves toolbar anchors and reading order', async () => {
     for (const [width,height] of [[390,844], [844,390], [390,844]]) {

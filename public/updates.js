@@ -53,6 +53,6 @@ export function initializeUpdates(currentVersion) {
   window.addEventListener('online', check);
   window.addEventListener('pageshow', check);
   document.addEventListener('visibilitychange', check);
-  setInterval(check, 60000);
+  setInterval(check, 600000);
   check();
 }

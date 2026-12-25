@@ -20,7 +20,7 @@ function harness() {
     document: { hidden: false, getElementById: id => elements[id], addEventListener: listen },
     navigator: { onLine: true }, window: { addEventListener: listen },
     location: { reload: () => { reloads++; } },
-    setInterval: callback => { events.poll = callback; },
+    setInterval: (callback, ms) => { events.poll = callback; events.pollMs = ms; },
     fetch: async (url, options) => {
       calls.push({ url, options });
       if (response instanceof Error) throw response;
@@ -49,6 +49,10 @@ test('matching versions and malformed manifests do not prompt; newer versions pe
   assert.equal(h.elements.updateToast.hidden, false);
   assert.equal(h.reloads(), 0);
   assert(h.calls.every(call => call.url === '/version.json' && call.options.cache === 'no-store'));
+});
+
+test('a visible page checks for updates every 10 minutes', () => {
+  assert.equal(harness().events.pollMs, 600000);
 });
 
 test('returning to the foreground checks again; background and offline polling skip requests', async () => {
