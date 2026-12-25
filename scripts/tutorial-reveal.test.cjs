@@ -1,5 +1,5 @@
 /* global document, getComputedStyle, MutationObserver */
-const { chromium } = require('playwright');
+const { openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const root = path.join(__dirname, '../public');
 
 // The tutorial iframe stays hidden while its sheet slides in and is revealed once it lands.
-test('The tutorial is hidden during the sheet animation and revealed after it', async t => {
+test('The tutorial is hidden during the sheet animation and revealed after it', testLimit, async t => {
   const server = createServer(async (req, res) => {
     try {
       const name = new URL(req.url, 'http://x').pathname;
@@ -19,9 +19,7 @@ test('The tutorial is hidden during the sheet animation and revealed after it', 
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
 
   const states = [
     ['phone', { viewport: { width: 412, height: 915 }, hasTouch: true }],

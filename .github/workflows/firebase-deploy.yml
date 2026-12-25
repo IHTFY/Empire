@@ -68,6 +68,8 @@ jobs:
       - run: pnpm test
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:layout
+        # Normally under 90 seconds. Each test has its own shorter limit, so a stuck one is named first.
+        timeout-minutes: 5
       - run: pnpm test:integration
 
   deploy:

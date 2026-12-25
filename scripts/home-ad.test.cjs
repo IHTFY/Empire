@@ -1,7 +1,7 @@
 /* global document, window, innerWidth, innerHeight, getComputedStyle, requestAnimationFrame */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
@@ -42,7 +42,7 @@ const measure = () => {
   };
 };
 
-test('Home carries one ad after a finished round, in view and clear of every control', async t => {
+test('Home carries one ad after a finished round, in view and clear of every control', testLimit, async t => {
   const server = createServer(async (request, response) => {
     try {
       const name = new URL(request.url, 'http://localhost').pathname;
@@ -53,9 +53,7 @@ test('Home carries one ad after a finished round, in view and clear of every con
     } catch { response.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
   const url = `http://127.0.0.1:${server.address().port}/`;
 
   // A fresh page for each size, as on a real visit: Home has its ad from its first paint.

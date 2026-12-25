@@ -1,5 +1,5 @@
 /* global document, window */
-const { chromium } = require('playwright');
+const { openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const root = path.join(__dirname, '../public');
 
-test('The crest editor switches tabs and applies each choice', async t => {
+test('The crest editor switches tabs and applies each choice', testLimit, async t => {
   const server = createServer(async (req, res) => {
     try {
       const name = new URL(req.url, 'http://x').pathname;
@@ -18,9 +18,7 @@ test('The crest editor switches tabs and applies each choice', async t => {
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
