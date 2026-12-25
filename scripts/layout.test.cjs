@@ -10,15 +10,15 @@ const root = path.join(__dirname, '../public');
 const sizes = [[320,568], [390,844], [390,400], [480,280], [568,320], [640,360], [667,375], [844,390], [932,430], [1024,600], [768,1024], [1440,900], [2560,1440]];
 
 // Reduced motion shortens transitions to .01 ms, and an element that names no properties transitions all of them. After a resize its size can stay stale for more than two frames.
-// Resize observers can start more transitions once the first ones end, so each round is followed by two frames.
+// Look before waiting, since a short one can end unseen, and look again two frames after each round, since resize observers can start more.
 const settle = page => page.evaluate(async () => {
-  const twoFrames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const running = () => document.getAnimations().filter(animation => animation instanceof CSSTransition);
-  await twoFrames();
-  for (let moving = running(); moving.length; moving = running()) {
+  let moving = running();
+  do {
     await Promise.allSettled(moving.map(animation => animation.finished));
-    await twoFrames();
-  }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    moving = running();
+  } while (moving.length);
 });
 
 test('Every game screen contains its panels and scrolls only inside them', longTestLimit, async t => {
