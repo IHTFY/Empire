@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { db, functions, ServerValue } = require('./firebase');
 const { recording, recordNames } = require('./voice');
 const { updateReveal } = require('./reveal-state');
+const { MAX_PLAYERS } = require('./room-lifecycle');
 
 function shuffle(a) {
   for (let i = 0; i < a.length - 1; i++) {
@@ -69,6 +70,10 @@ async function flashNames(data, context) {
         .filter(entry => typeof entry.name === 'string' && entry.name.length > 0);
       if (entries.length < 2) {
         failure = new functions.https.HttpsError('failed-precondition', 'You need at least 2 players to start.');
+        return undefined;
+      }
+      if (Object.keys(game.users).length > MAX_PLAYERS) {
+        failure = new functions.https.HttpsError('failed-precondition', `Only ${MAX_PLAYERS} can play. Remove a bot or ask someone to leave, then start again.`);
         return undefined;
       }
       shuffle(entries);

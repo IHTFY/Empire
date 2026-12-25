@@ -47,6 +47,44 @@ async function waitFor(target, predicate) {
 async function join(user, id, name, secret) {
   await user.db.ref(`games/${id}`).update({ [`users/${user.uid}`]: { real: name, clan: name }, [`secrets/${user.uid}`]: secret });
 }
+async function create(user, name) {
+  const id = user.db.ref('games').push().key;
+  await user.db.ref().update({
+    [`games/${id}`]: { state: 'waiting', createdAt: Date.now(), name, pass: 'ABCDEF' },
+    [`roomNames/${name}/ABCDEF`]: id
+  });
+  return id;
+}
+async function addBot(user, id) {
+  const bot = user.db.ref(`games/${id}/users`).push().key;
+  await user.db.ref(`games/${id}`).update({
+    [`users/${bot}`]: { real: `Bot ${bot}`, clan: 'Bot', fakeBadge: true }, [`secrets/${bot}`]: 'heron'
+  });
+  return bot;
+}
+const seats = room => Object.keys(room.users || {}).length;
+// The thirty-player limit with the real rules and trigger.
+async function playerLimit(alice, bob, guest, late) {
+  const id = await create(alice, `full-${Date.now()}`);
+  await join(alice, id, 'Alice', 'otter');
+  const bots = await Promise.all(Array.from({ length: 28 }, () => addBot(alice, id)));
+  // Two people take the last seat at the same moment; afterward, thirty are in the room.
+  await Promise.allSettled([join(bob, id, 'Bob', 'apple'), join(guest, id, 'Guest', 'pear')]);
+  const crowded = await waitFor(`games/${id}`, room => room.full === true && seats(room) === 30);
+  assert.deepEqual(Object.keys(crowded.secrets).sort(), Object.keys(crowded.users).sort());
+  await assert.rejects(join(late, id, 'Late', 'plum'), /permission/i);
+  await assert.rejects(addBot(alice, id), /permission/i);
+  // A removed bot frees its seat.
+  const spare = bots.find(bot => crowded.users[bot]);
+  await alice.db.ref(`games/${id}`).update({ [`users/${spare}`]: null, [`secrets/${spare}`]: null });
+  await waitFor(`games/${id}`, room => room.full === undefined && seats(room) === 29);
+  await addBot(alice, id);
+  await waitFor(`games/${id}`, room => room.full === true && seats(room) === 30);
+  await call(alice, id);
+  await waitFor(`games/${id}`, room => room.state === 'playing' && room.names.length === 30);
+  // It ends here: resetting thirty players starts about ninety functions at once, more than the
+  // emulator can run in time on a small machine. room-state.test.cjs covers that reset.
+}
 async function run() {
   const hosting = await fetch('http://127.0.0.1:15000');
   assert.equal(hosting.status, 200);
@@ -65,13 +103,9 @@ async function run() {
     assert.equal(response.status, 200);
     assert.ok(response.headers.get('content-type')?.includes(type), `Missing built asset: ${asset}`);
   }
-  const [alice, bob, outsider] = await Promise.all(['alice', 'bob', 'outsider'].map(signIn));
-  const id = alice.db.ref('games').push().key;
+  const [alice, bob, outsider, late] = await Promise.all(['alice', 'bob', 'outsider', 'late'].map(signIn));
   const name = `smoke-${Date.now()}`;
-  await alice.db.ref().update({
-    [`games/${id}`]: { state: 'waiting', createdAt: Date.now(), name, pass: 'ABCDEF' },
-    [`roomNames/${name}/ABCDEF`]: id
-  });
+  const id = await create(alice, name);
   assert.equal(await read(`roomNames/${name}/ABCDEF`), id);
   await Promise.all([join(alice, id, 'Alice', 'otter'), join(bob, id, 'Bob', 'apple')]);
   await assert.rejects(outsider.db.ref(`games/${id}/state`).set('resetting'), /permission/i);
@@ -98,6 +132,7 @@ async function run() {
   await waitFor(`roomNames/${name}/ABCDEF`, room => room === null);
   // A page that saw End too may still send its own cleanup afterward.
   await bob.db.ref().update({ [`games/${id}`]: null, [`roomNames/${name}/ABCDEF`]: null });
-  console.log('Whole-game smoke passed: create, invitation lookup, join, authenticated reveal, outsider denial, reset, new round, and end.');
+  await playerLimit(alice, bob, outsider, late);
+  console.log('Whole-game smoke passed: create, invitation lookup, join, authenticated reveal, outsider denial, reset, new round, end, and the player limit.');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => { await Promise.all(apps.map(app => deleteApp(app))); });

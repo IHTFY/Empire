@@ -4,10 +4,11 @@ const { VOICE, VOICE_DIR } = require('./voice');
 const IDLE_MS = 12 * 60 * 60 * 1000;
 const VOICE_KEEP_MS = 60 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY_MS = 30 * 60 * 1000;
+const MAX_PLAYERS = 30; // players and bots together; keep in sync with public/config.js
 // Everything that belongs to one round; a reset clears it and keeps the room's name and presence.
 // activeAt, the time of the last automatic reset, stays: it is the room's last sign of use
 // when its last player has left.
-const ROUND_KEYS = ['users', 'secrets', 'names', 'startedAt', 'revealEndsAt', 'roundId', 'revealId', 'nameOwners', 'replay', 'locked', 'voice', 'eliminated', 'captures', 'claims'];
+const ROUND_KEYS = ['users', 'full', 'secrets', 'names', 'startedAt', 'revealEndsAt', 'roundId', 'revealId', 'nameOwners', 'replay', 'locked', 'voice', 'eliminated', 'captures', 'claims'];
 
 function openNextRound(game) {
   for (const key of ROUND_KEYS) delete game[key];
@@ -107,6 +108,49 @@ async function roomEmptied(snapshot, context) {
     return openNextRound(game);
   });
   return null;
+}
+
+// The rules can't count players, so this does it after every change to the roster: `full` makes
+// the rules refuse new entries. Entries sent before the flag was set (two joins at the same moment,
+// or a script adding many bots at once) can still pass the limit. The write that took the room past
+// it is the late one, whatever order the triggers run in, so only what that write added is removed:
+// the newest bots first, then the player. That removal changes the roster, so this runs again after
+// it. No transaction: anyone with the room code can write their own presence often enough to make
+// one on the room run out of retries.
+async function roomSeats(change, context) {
+  const room = db.ref(`games/${context.params.gameId}`);
+  await markFull(room);
+  const before = change.before.val() || {};
+  const after = change.after.val() || {};
+  const over = Object.keys(after).length - MAX_PLAYERS;
+  const added = Object.keys(after).filter(id => !before[id]).sort().reverse();
+  if (over <= 0 || added.length === 0) return null;
+  const present = Object.keys((await room.child('users').once('value')).val() || {});
+  const bots = added.filter(id => isBot(id, after[id]));
+  const late = [...bots, ...added.filter(id => !bots.includes(id))].filter(id => present.includes(id))
+    .slice(0, Math.max(0, Math.min(over, present.length - MAX_PLAYERS)));
+  await removeEntries(room, late);
+  return null;
+}
+
+// Firebase refuses a write that would start more than 1,000 function runs, and removing one entry
+// starts up to three (roomEmptied, prepareVoice, revealRemoved).
+const REMOVE_AT_ONCE = 300;
+async function removeEntries(room, ids) {
+  if (ids.length === 0) return;
+  await room.update(Object.fromEntries(ids.slice(0, REMOVE_AT_ONCE).flatMap(id => [[`users/${id}`, null], [`secrets/${id}`, null]])));
+  await removeEntries(room, ids.slice(REMOVE_AT_ONCE));
+}
+
+// Someone can join or leave between reading the roster and writing the flag, so read both again
+// after each write until they agree. If they never do, leave the flag off: the next join runs this
+// again, while a flag stuck on would keep players out of a room with free seats.
+async function markFull(room, tries = 10) {
+  const [users, full] = await Promise.all(['users', 'full'].map(key => room.child(key).once('value')));
+  const isFull = Object.keys(users.val() || {}).length >= MAX_PLAYERS;
+  if (isFull === (full.val() === true)) return;
+  await room.child('full').set(isFull && tries > 0 ? true : null);
+  if (tries > 0) await markFull(room, tries - 1);
 }
 
 // Creating a room is what normally triggers the sweep, so quiet spells would leave abandoned
@@ -223,4 +267,4 @@ async function deleteRoom(id, qualifies) {
   await db.ref(`meta/seen/${id}`).set(null);
 }
 
-module.exports = { roomEmptied, roomState, dailySweep, sweepAbandonedRooms };
+module.exports = { MAX_PLAYERS, roomEmptied, roomSeats, roomState, dailySweep, sweepAbandonedRooms };

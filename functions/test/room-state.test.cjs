@@ -216,3 +216,144 @@ test('a room emptied after its reveal stays a full idle spell, however old it is
   assert.equal(idle.data.games.room, undefined);
   assert.equal(idle.data.roomNames.room?.ABCDEF, undefined);
 });
+
+const botKey = i => `-${String(i).padStart(19, '0')}`;
+const roster = (humans, bots = 0) => Object.fromEntries([
+  ...Array.from({ length: humans }, (_, i) => [`player${i}`, { real: `Player ${i}` }]),
+  ...Array.from({ length: bots }, (_, i) => [botKey(i), { real: `Bot ${i}`, fakeBadge: true }])
+]);
+const seated = (users, extra = {}) => ({
+  state: 'waiting', users, secrets: Object.fromEntries(Object.keys(users).map(id => [id, 'otter'])), ...extra
+});
+// Changes the roster in one write, and returns the trigger that write starts.
+const rosterWrite = (h, { add = {}, remove = [] }) => {
+  const { users, secrets } = h.data.games.room;
+  const before = h.snapshot(structuredClone(users));
+  Object.entries(add).forEach(([id, user]) => { users[id] = user; secrets[id] = 'otter'; });
+  remove.forEach(id => { delete users[id]; delete secrets[id]; });
+  const after = h.snapshot(structuredClone(users));
+  return () => h.exports.roomSeats({ before, after }, { params: { gameId: 'room' } });
+};
+const joins = (h, ...ids) => ids.map(id => rosterWrite(h, { add: { [id]: { real: id } } }));
+const bot = i => ({ [botKey(i)]: { real: `Bot ${i}`, fakeBadge: true } });
+const ids = room => Object.keys(room.users).sort();
+
+test('the thirtieth player marks the room full, and a free seat clears the mark', async () => {
+  const h = harness({ games: { room: seated(roster(28)) } });
+  await joins(h, 'lee')[0]();
+  assert.equal(h.data.games.room.full, undefined);
+  await rosterWrite(h, { add: bot(0) })();
+  assert.equal(h.data.games.room.full, true);
+  await rosterWrite(h, { remove: ['player3'] })();
+  assert.equal(h.data.games.room.full, undefined);
+  assert.equal(ids(h.data.games.room).length, 29);
+});
+
+test('players who joined in time keep their seats, whatever order the triggers run in', async () => {
+  const orders = [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [2, 4, 0, 3, 1]];
+  await Promise.all(orders.map(async order => {
+    const h = harness({ games: { room: seated(roster(28)) } });
+    const triggers = joins(h, 'lee', 'mia', 'ned', 'ola', 'pam');
+    await order.reduce((previous, i) => previous.then(triggers[i]), Promise.resolve());
+    const { room } = h.data.games;
+    assert.deepEqual(ids(room), [...Object.keys(roster(28)), 'lee', 'mia'].sort());
+    assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
+    assert.equal(room.full, true);
+  }));
+});
+
+test('a late player keeps the seat when someone else has left by then', async () => {
+  const h = harness({ games: { room: seated(roster(30)) } });
+  const [late] = joins(h, 'lee');
+  const left = rosterWrite(h, { remove: ['player3'] });
+  await late();
+  await left();
+  assert.ok(h.data.games.room.users.lee);
+  assert.equal(ids(h.data.games.room).length, 30);
+  assert.equal(h.data.games.room.full, true);
+});
+
+test('bots past the limit are removed newest first, and never the ones already there', async () => {
+  const crowded = harness({ games: { room: seated(roster(5)) } });
+  await rosterWrite(crowded, { add: Object.assign({ lee: { real: 'Lee' } }, ...Array.from({ length: 500 }, (_, i) => bot(i))) })();
+  const { room } = crowded.data.games;
+  assert.deepEqual(ids(room), ['lee', ...Object.keys(roster(5, 24))].sort());
+  assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
+  assert.equal(room.full, true);
+  // A script can pick a key that sorts before the bots already in the room.
+  const full = harness({ games: { room: seated(roster(5, 25)) } });
+  await rosterWrite(full, { add: { [`-${'-'.repeat(19)}`]: { real: 'Bot', fakeBadge: true } } })();
+  assert.deepEqual(ids(full.data.games.room), Object.keys(roster(5, 25)).sort());
+});
+
+test('a crowd of bots is removed in writes small enough for Firebase to accept', async () => {
+  const store = harness({ games: { room: seated(roster(5)) } });
+  const removals = [];
+  const database = { ref: target => ({ ...store.ref(target), update: async updates => {
+    removals.push(Object.keys(updates).filter(key => key.startsWith('users/')).length);
+    await store.ref(target).update(updates);
+  } }) };
+  const h = { ...harness({}, {}, { database }), data: store.data };
+  await rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 900 }, (_, i) => bot(i))) })();
+  assert.equal(ids(h.data.games.room).length, 30);
+  // Each removal can start three functions, and one write may start at most 1,000.
+  assert.ok(removals.every(count => count * 3 < 1000), `removed ${removals}`);
+});
+
+test('a revealed round and a room from before the limit keep their players', async () => {
+  const h = harness({ games: { room: seated(roster(32, 4), { state: 'playing', locked: true }) } });
+  await rosterWrite(h, { remove: ['player31'] })();
+  assert.deepEqual(ids(h.data.games.room), Object.keys(roster(31, 4)).sort());
+  h.data.games.room = seated(roster(34));
+  await rosterWrite(h, { remove: ['player33'] })();
+  assert.deepEqual(ids(h.data.games.room), Object.keys(roster(33)).sort());
+  assert.equal(h.data.games.room.full, true);
+});
+
+// Runs `between` just before the first write of the flag, after the roster was read.
+const interrupted = (initial, between) => {
+  const store = harness(initial);
+  let pending = between;
+  const wrap = ref => ({ ...ref, child: key => {
+    const child = wrap(ref.child(key));
+    if (key !== 'full') return child;
+    return { ...child, set: async value => {
+      const run = pending;
+      pending = null;
+      await run?.(store);
+      return child.set(value);
+    } };
+  } });
+  const h = harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } });
+  return { ...h, data: store.data };
+};
+
+test('a seat freed while the room is being marked full does not leave it marked', async () => {
+  const h = interrupted({ games: { room: seated(roster(29)) } }, store => rosterWrite(store, { remove: ['player3'] })());
+  await joins(h, 'lee')[0]();
+  assert.equal(ids(h.data.games.room).length, 29);
+  assert.equal(h.data.games.room.full, undefined);
+});
+
+test('a room deleted while it is being marked full does not come back', async () => {
+  const h = interrupted({ games: { room: seated(roster(29)) } }, store => { delete store.data.games.room; });
+  await joins(h, 'lee')[0]();
+  assert.equal(h.data.games.room?.full, undefined);
+});
+
+test('writes that never stop elsewhere in the room cannot keep the limit from being applied', async () => {
+  // The Admin SDK gives up on a transaction after 25 conflicts; this is what it throws.
+  const store = harness({ games: { room: seated(roster(30)) } });
+  const database = { ref: target => ({ ...store.ref(target), transaction: () => Promise.reject(new Error('maxretry')) }) };
+  const h = { ...harness({}, {}, { database }), data: store.data };
+  await joins(h, 'lee')[0]();
+  assert.deepEqual(ids(h.data.games.room), Object.keys(roster(30)).sort());
+  assert.equal(h.data.games.room.full, true);
+});
+
+test('a reset empties a full room', async () => {
+  const h = harness({ games: { room: seated(roster(30), { state: 'resetting', locked: true, full: true }) } });
+  await h.exports.roomState({ before: h.snapshot('playing'), after: h.snapshot('resetting') }, { params: { gameId: 'room' } });
+  assert.equal(h.data.games.room.users, undefined);
+  assert.equal(h.data.games.room.full, undefined);
+});
