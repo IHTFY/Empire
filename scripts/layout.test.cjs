@@ -1,4 +1,4 @@
-/* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle */
+/* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle, matchMedia, DOMMatrix, Element */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -262,19 +262,24 @@ test('Every game screen contains its panels and scrolls only inside them', async
         return { left, right: left + parseFloat(surface.width) - submit.clientWidth };
       });
       animations.forEach(animation => animation.play());
+      const switchAnimation = getComputedStyle(toggle).animationName;
       submit.style.transition = 'none';
+      const shine = [getComputedStyle(submit).boxShadow, getComputedStyle(submit, '::after').boxShadow];
       submit.classList.add('is-disabled');
       const disabledShine = getComputedStyle(submit, '::after').boxShadow;
       submit.classList.remove('is-disabled');
       submit.style.transition = '';
       document.querySelector('#audioDialog').close();
-      return { awake, idle, animated: [...new Set(animated)], ends, disabledShine };
+      return { awake, idle, animated: [...new Set(animated)], ends, switchAnimation, shine, disabledShine };
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.deepEqual(lava.awake, ['running', 'running']);
     assert.deepEqual(lava.idle, ['paused', 'paused']);
     assert.deepEqual(lava.animated, ['transform']);
     assert(Math.abs(lava.ends[0].left) < .5 && Math.abs(lava.ends[1].right) < .5, `The lava should stop flush with each edge: ${JSON.stringify(lava.ends)}`);
+    assert.equal(lava.switchAnimation, 'switch-lava');
+    assert.match(lava.shine[0], /inset/);
+    assert.equal(lava.shine[1], lava.shine[0]);
     assert.equal(lava.disabledShine, 'none');
   });
   await t.test('Reveal text gets the same size as a 2 px step-down search, in few measurements', async () => {
