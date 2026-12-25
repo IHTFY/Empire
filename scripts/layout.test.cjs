@@ -1,4 +1,4 @@
-/* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle, matchMedia, DOMMatrix, Element */
+/* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle, matchMedia, DOMMatrix, Element, CSSTransition */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { openBrowser, longTestLimit } = require('./open-browser.cjs');
@@ -8,6 +8,18 @@ const path = require('node:path');
 
 const root = path.join(__dirname, '../public');
 const sizes = [[320,568], [390,844], [390,400], [480,280], [568,320], [640,360], [667,375], [844,390], [932,430], [1024,600], [768,1024], [1440,900], [2560,1440]];
+
+// Reduced motion shortens transitions to .01 ms, and an element that names no properties transitions all of them. After a resize its size can stay stale for more than two frames.
+// Look before waiting, since a short one can end unseen, and look again two frames after each round, since resize observers can start more.
+const settle = page => page.evaluate(async () => {
+  const running = () => document.getAnimations().filter(animation => animation instanceof CSSTransition);
+  let moving = running();
+  do {
+    await Promise.allSettled(moving.map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    moving = running();
+  } while (moving.length);
+});
 
 test('Every game screen contains its panels and scrolls only inside them', longTestLimit, async t => {
   const server = createServer(async (request, response) => {
@@ -72,6 +84,7 @@ test('Every game screen contains its panels and scrolls only inside them', longT
   for (const [width,height] of sizes) {
     await t.test(`${width} × ${height}`, async () => {
       await page.setViewportSize({ width,height });
+      await settle(page);
       for (const id of ['homeScreen', 'setupScreen']) {
         await page.evaluate(id => window.showScreen(id), id);
         await page.evaluate(() => document.querySelectorAll('.field-error').forEach(el => el.textContent = ''));
@@ -341,6 +354,7 @@ test('Every game screen contains its panels and scrolls only inside them', longT
   await t.test('Rotation preserves toolbar anchors and reading order', async () => {
     for (const [width,height] of [[390,844], [844,390], [390,844]]) {
       await page.setViewportSize({ width,height });
+      await settle(page);
       await page.evaluate(() => window.showScreen('lobbyScreen'));
       await contains('.bar-logo', 'Empire icon');
       const lobby = await page.evaluate(() => {
@@ -434,6 +448,7 @@ test('Every game screen contains its panels and scrolls only inside them', longT
     assert.equal(await fallback.evaluate(() => [...document.fonts].filter(font => font.status === 'loaded').length), 0, 'The web fonts must stay unloaded');
     for (const [width,height] of sizes) {
       await fallback.setViewportSize({ width,height });
+      await settle(fallback);
       for (const label of ['Enter the lobby', 'Save names']) {
         const boxes = await fallback.evaluate(async text => {
           const label = document.querySelector('#submitLabel');
@@ -455,14 +470,14 @@ test('Every game screen contains its panels and scrolls only inside them', longT
     }
     // A browser text size setting can enlarge the label further, and the button grows to hold its two lines.
     await fallback.setViewportSize({ width: 640, height: 360 });
-    const enlarged = await fallback.evaluate(async () => {
-      const button = document.querySelector('#submitNames');
-      const label = document.querySelector('#submitLabel');
-      label.textContent = 'Enter the lobby';
-      button.style.fontSize = '28px';
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const box = target => { const r = target.getBoundingClientRect(); return { y: r.y, bottom: r.bottom }; };
-      return { button: box(button), label: box(label), form: box(document.querySelector('#namesForm')) };
+    await fallback.evaluate(() => {
+      document.querySelector('#submitLabel').textContent = 'Enter the lobby';
+      document.querySelector('#submitNames').style.fontSize = '28px';
+    });
+    await settle(fallback);
+    const enlarged = await fallback.evaluate(() => {
+      const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { y: r.y, bottom: r.bottom }; };
+      return { button: box('#submitNames'), label: box('#submitLabel'), form: box('#namesForm') };
     });
     assert(enlarged.button.bottom - enlarged.button.y > 44, `Enlarged label should need two lines and a taller button: ${JSON.stringify(enlarged)}`);
     assert(enlarged.label.y >= enlarged.button.y && enlarged.label.bottom <= enlarged.button.bottom, `Enlarged label must stay inside the button: ${JSON.stringify(enlarged)}`);
