@@ -1,7 +1,7 @@
 /* global document, window, Element, addEventListener, dispatchEvent, PointerEvent, MouseEvent, Touch, TouchEvent */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
@@ -27,7 +27,7 @@ const slow = () => {
 };
 
 // Home with only the launch scripts: the Sound button counts its clicks instead of opening its dialog.
-test('a tap or key during the installed launch only skips it', async t => {
+test('a tap or key during the installed launch only skips it', testLimit, async t => {
   const server = createServer(async (request, response) => {
     try {
       const name = new URL(request.url, 'http://localhost').pathname;
@@ -38,9 +38,7 @@ test('a tap or key during the installed launch only skips it', async t => {
     } catch { response.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
   const url = `http://127.0.0.1:${server.address().port}/`;
 
   const launch = async options => {

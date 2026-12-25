@@ -1,6 +1,8 @@
 /* global document, window, MutationObserver, getComputedStyle, requestAnimationFrame */
-const { chromium } = require('playwright');
+const { closeServer, openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
+const { connect } = require('node:net');
+const { once } = require('node:events');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -18,9 +20,7 @@ async function openLobby(t) {
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
@@ -41,7 +41,21 @@ async function openLobby(t) {
   return page;
 }
 
-test('A player who leaves the table and comes straight back keeps one seat', async t => {
+test('The test server closes while a connection that sent nothing is still open', testLimit, async () => {
+  const server = createServer();
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  const accepted = once(server, 'connection');
+  const socket = connect(server.address().port, '127.0.0.1');
+  await accepted;
+  let timer;
+  const waited = new Promise(resolve => { timer = setTimeout(resolve, 2000, false); });
+  const closed = await Promise.race([closeServer(server).then(() => true), waited]);
+  clearTimeout(timer);
+  socket.destroy();
+  assert.ok(closed);
+});
+
+test('A player who leaves the table and comes straight back keeps one seat', testLimit, async t => {
   const page = await openLobby(t);
   const labels = () => page.locator('#seats .seat-label').evaluateAll(els => els.map(el => el.textContent).sort());
 
@@ -56,7 +70,7 @@ test('A player who leaves the table and comes straight back keeps one seat', asy
   assert.equal(await page.evaluate(() => window.lobby.getSeats().size), 2);
 });
 
-test('Table joins preserve unchanged roster content and keep the hidden list current', async t => {
+test('Table joins preserve unchanged roster content and keep the hidden list current', testLimit, async t => {
   const page = await openLobby(t);
   const result = await page.evaluate(() => {
     const { lobby } = window;
@@ -106,7 +120,7 @@ test('Table joins preserve unchanged roster content and keep the hidden list cur
   });
 });
 
-test('Capture and remove buttons travel with their avatar while the view morphs', async t => {
+test('Capture and remove buttons travel with their avatar while the view morphs', testLimit, async t => {
   const page = await openLobby(t);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const result = await page.evaluate(async () => {
@@ -143,7 +157,7 @@ test('Capture and remove buttons travel with their avatar while the view morphs'
   assert.ok(result.end.clickable > 0);
 });
 
-test('A released player loses the capture flash, and a played flash does not replay when a view is shown again', async t => {
+test('A released player loses the capture flash, and a played flash does not replay when a view is shown again', testLimit, async t => {
   const page = await openLobby(t);
   const flags = () => page.evaluate(() => {
     const seat = window.lobby.getSeats().get('sage'), row = window.lobby.getRows().get('sage');
@@ -179,7 +193,7 @@ test('A released player loses the capture flash, and a played flash does not rep
   assert.equal(replay, false);
 });
 
-test('Switching views does not replay a capture flash left on the hidden view', async t => {
+test('Switching views does not replay a capture flash left on the hidden view', testLimit, async t => {
   const page = await openLobby(t);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const playing = await page.evaluate(async () => {
@@ -219,7 +233,7 @@ test('Switching views does not replay a capture flash left on the hidden view', 
   assert.deepEqual(playing, { 'hidden list': false, 'hidden table': false, interrupted: false });
 });
 
-test('Returning to the lobby does not play a capture flash painted while it was hidden', async t => {
+test('Returning to the lobby does not play a capture flash painted while it was hidden', testLimit, async t => {
   const page = await openLobby(t);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const playing = await page.evaluate(async () => {
@@ -248,7 +262,7 @@ test('Returning to the lobby does not play a capture flash painted while it was 
   assert.deepEqual(playing, { afterReturn: false, live: true });
 });
 
-test('Changed player state repaints both table and list views and replays capture flash', async t => {
+test('Changed player state repaints both table and list views and replays capture flash', testLimit, async t => {
   const page = await openLobby(t);
   const result = await page.evaluate(() => {
     const { lobby } = window;
@@ -343,7 +357,7 @@ test('Changed player state repaints both table and list views and replays captur
   });
 });
 
-test('Mid-glide buttons stay at 0px hit-pad even when the glide starts or passes through 0 active buttons', async t => {
+test('Mid-glide buttons stay at 0px hit-pad even when the glide starts or passes through 0 active buttons', testLimit, async t => {
   const page = await openLobby(t);
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.clock.pauseAt(new Date('2026-01-01T00:00:00Z'));

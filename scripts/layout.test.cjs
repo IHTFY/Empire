@@ -1,7 +1,7 @@
 /* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle, matchMedia, DOMMatrix, Element */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { openBrowser, longTestLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
 const { readFile, mkdir } = require('node:fs/promises');
 const path = require('node:path');
@@ -9,7 +9,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '../public');
 const sizes = [[320,568], [390,844], [390,400], [480,280], [568,320], [640,360], [667,375], [844,390], [932,430], [1024,600], [768,1024], [1440,900], [2560,1440]];
 
-test('Every game screen contains its panels and scrolls only inside them', async t => {
+test('Every game screen contains its panels and scrolls only inside them', longTestLimit, async t => {
   const server = createServer(async (request, response) => {
     try {
       const name = new URL(request.url, 'http://localhost').pathname;
@@ -20,9 +20,7 @@ test('Every game screen contains its panels and scrolls only inside them', async
     } catch { response.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
   const page = await browser.newPage({ reducedMotion: 'reduce', hasTouch: true });
   if (process.env.LAYOUT_SCREENSHOTS) await mkdir(process.env.LAYOUT_SCREENSHOTS, { recursive: true });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);

@@ -1,5 +1,5 @@
 /* global document, window, getComputedStyle */
-const { chromium } = require('playwright');
+const { openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
@@ -16,7 +16,7 @@ const MODES = [
   { name: 'locked humans', locked: true, bots: false, button: '.seat-cap' }
 ];
 
-test('Seats never overlap each other and stay inside the table, however many players sit', async t => {
+test('Seats never overlap each other and stay inside the table, however many players sit', testLimit, async t => {
   const server = createServer(async (req, res) => {
     try {
       const name = new URL(req.url, 'http://x').pathname;
@@ -27,9 +27,7 @@ test('Seats never overlap each other and stay inside the table, however many pla
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
 
   for (const [width, height] of SIZES) {
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, reducedMotion: 'reduce' });
@@ -90,7 +88,7 @@ test('Seats never overlap each other and stay inside the table, however many pla
   }
 });
 
-test('Visible seat buttons are never intercepted by a neighboring button hit area, grown leader labels stay on the table, and label side flips do not glide across crests', async t => {
+test('Visible seat buttons are never intercepted by a neighboring button hit area, grown leader labels stay on the table, and label side flips do not glide across crests', testLimit, async t => {
   const server = createServer(async (req, res) => {
     try {
       const name = new URL(req.url, 'http://x').pathname;
@@ -101,9 +99,7 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const browser = await openBrowser(t, server);
 
   // 1. Hit-area check on 27- and 30-player locked tables with removable offline players (both Capture and Remove visible).
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
