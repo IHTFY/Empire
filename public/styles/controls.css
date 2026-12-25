@@ -42,7 +42,7 @@
 :is(.btn-gold, .icon-btn-gold, .chip, .foil)::before,
 :is(.btn-gold, .icon-btn-gold, .chip, .foil)::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
 :is(.btn-gold, .icon-btn-gold, .chip, .foil)::before { right: auto; width: 220%; background: var(--foil); animation: lava 7s ease-in-out infinite alternate; }
-:is(.btn-gold, .icon-btn-gold, .chip, .foil)::after { border-radius: inherit; box-shadow: inherit; }
+:is(.btn-gold, .icon-btn-gold, .chip, .foil)::after { inset: -1px; border: 1px solid transparent; border-radius: inherit; box-shadow: inherit; }
 /* Ends with the right edges together: the lava is 120 / 220 of its own width too wide. */
 @keyframes lava { to { transform: translateX(calc(-100% * 120 / 220)); } }
 @media (hover: hover) { .btn-gold:hover, .icon-btn-gold:hover, .chip:hover { filter: brightness(1.08); } }
