@@ -40,6 +40,8 @@
 @keyframes burst { 0% { opacity: .9; transform: scale(.4); } 100% { opacity: 0; transform: scale(1.9); } }
 @keyframes num { 0% { opacity: 0; transform: scale(2.6); filter: blur(14px); } 25% { opacity: 1; transform: scale(1); filter: blur(0); } 80% { opacity: 1; transform: scale(.92); } 100% { opacity: 0; transform: scale(.7); } }
 .reveal-name { font-size: 80px; text-align: center; white-space: nowrap; animation: word .7s var(--ease) both; }
+/* fitRevealText reads each size right after setting it; reduced motion's .01ms transition would hand back the old one. */
+.reveal-name, .eliminated-who { transition: none; }
 .reveal-name.wrap { white-space: normal; overflow-wrap: anywhere; }
 @keyframes word { 0% { opacity: 0; transform: translateY(34px) scale(.94); filter: blur(10px); } 100% { opacity: 1; transform: none; filter: blur(0); } }
 .reveal-timer { position: absolute; left: 48px; right: 48px; bottom: max(120px, calc(env(safe-area-inset-bottom) + 96px)); height: 6px; border-radius: 3px; background: rgba(244, 241, 232, .12); overflow: hidden; }

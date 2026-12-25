@@ -2,6 +2,19 @@ import { $ } from './dom.js';
 import { COUNTDOWN_MS, NAME_MS } from './config.js';
 import { crestSvg, botCrest, initialOf } from './crest.js';
 
+// The first of steps 1..last that fits, by binary search: every step after one that fits must
+// also fit. `fits(step)` applies the step it measures. If none fits, the last one stays applied.
+function applyFirstFit(last, fits) {
+  let low = 1;
+  let high = last;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (fits(middle)) high = middle;
+    else low = middle + 1;
+  }
+  fits(low);
+}
+
 // Fit announcement text as well as the secret word, including after a rotation.
 export function fitRevealText(screen) {
   if (screen.hidden || !screen.clientWidth) return;
@@ -12,21 +25,25 @@ export function fitRevealText(screen) {
   for (const word of words) {
     word.style.fontSize = '';
     word.classList.remove('wrap');
-    let size = parseFloat(getComputedStyle(word).fontSize);
-    while (word.scrollWidth > availableWidth && size > 36) {
-      size = Math.max(36, size - 2);
-      word.style.fontSize = `${size}px`;
+    const size = parseFloat(getComputedStyle(word).fontSize);
+    if (word.scrollWidth > availableWidth && size > 36) {
+      applyFirstFit(Math.ceil((size - 36) / 2), step => {
+        word.style.fontSize = `${Math.max(36, size - 2 * step)}px`;
+        return word.scrollWidth <= availableWidth;
+      });
     }
     if (word.scrollWidth > availableWidth) word.classList.add('wrap');
   }
-  while (stage && stage.getBoundingClientRect().height > screen.clientHeight - 32) {
-    let changed = false;
-    for (const word of words) {
-      const size = parseFloat(getComputedStyle(word).fontSize);
-      if (size > 12) { word.style.fontSize = `${Math.max(12, size - 2)}px`; changed = true; }
-    }
-    if (!changed) break;
-  }
+  if (!stage) return;
+  const fitsHeight = () => stage.getBoundingClientRect().height <= screen.clientHeight - 32;
+  if (fitsHeight()) return;
+  const sizes = words.map(word => parseFloat(getComputedStyle(word).fontSize));
+  const largest = Math.max(...sizes);
+  if (largest <= 12) return;
+  applyFirstFit(Math.ceil((largest - 12) / 2), step => {
+    words.forEach((word, i) => { if (sizes[i] > 12) word.style.fontSize = `${Math.max(12, sizes[i] - 2 * step)}px`; });
+    return fitsHeight();
+  });
 }
 
 // The start callable's own failures (not in the room, too few players) are written for players;

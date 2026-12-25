@@ -27,17 +27,24 @@
   text-transform: uppercase;
 }
 .btn-xl { height: 64px; border-radius: 20px; font-size: 26px; flex-shrink: 0; white-space: nowrap; }
-/* Accent surfaces are flowing lava with dark lettering; they brighten on hover and press. */
+/* Accent surfaces are flowing lava with dark lettering; they brighten on hover and press.
+   ::before is the lava: wider than the surface and moved by transform, so it flows without
+   repainting. The still lava behind it shows only through the border, and ::after repeats the
+   surface's top highlight, which ::before covers. */
 .btn-gold, .icon-btn-gold, .chip, .foil {
-  background: var(--foil);
-  background-size: 220% 100%;
-  animation: lava 7s ease-in-out infinite alternate;
+  position: relative; overflow: hidden; isolation: isolate;
+  background: var(--foil) 50% 50% / 220% 100%;
   border: 1px solid var(--lava-edge);
   color: var(--gold-ink);
   box-shadow: var(--foil-edge), 0 10px 30px var(--lava-glow);
   transition: filter .2s ease, transform .14s cubic-bezier(.3, .7, .4, 1), box-shadow .2s ease;
 }
-@keyframes lava { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
+:is(.btn-gold, .icon-btn-gold, .chip, .foil)::before,
+:is(.btn-gold, .icon-btn-gold, .chip, .foil)::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+:is(.btn-gold, .icon-btn-gold, .chip, .foil)::before { right: auto; width: 220%; background: var(--foil); animation: lava 7s ease-in-out infinite alternate; }
+:is(.btn-gold, .icon-btn-gold, .chip, .foil)::after { border-radius: inherit; box-shadow: inherit; }
+/* Ends with the right edges together: the lava is 120 / 220 of its own width too wide. */
+@keyframes lava { to { transform: translateX(calc(-100% * 120 / 220)); } }
 @media (hover: hover) { .btn-gold:hover, .icon-btn-gold:hover, .chip:hover { filter: brightness(1.08); } }
 .btn-gold:active, .icon-btn-gold:active, .chip:active { filter: brightness(1.12); }
 .btn-gold:active { box-shadow: var(--foil-edge), 0 4px 18px var(--lava-glow); }
@@ -78,7 +85,8 @@
 .btn > span:not(.sheen):not(.spinner) { position: relative; }
 @keyframes sheen { 0% { transform: translateX(-120%) skewX(-20deg); } 60%, 100% { transform: translateX(260%) skewX(-20deg); } }
 /* idle.js puts .idle on the page after 15 s without input and while the tab is hidden. */
-.idle :is(.btn-gold, .icon-btn-gold, .chip, .foil, .switch, .sheen, .halo, .hero-logo img, .crest-btn .crest) { animation-play-state: paused; }
+.idle :is(.btn-gold, .icon-btn-gold, .chip, .foil)::before,
+.idle :is(.switch, .sheen, .halo, .hero-logo img, .crest-btn .crest) { animation-play-state: paused; }
 
 .spinner {
   width: 20px; height: 20px; border-radius: 50%;
@@ -93,8 +101,7 @@
   border: 1px solid rgba(244, 241, 232, .14);
   background: rgba(255, 255, 255, .04);
 }
-.icon-btn-gold { position: relative; overflow: hidden; }
-.icon-btn.icon-btn-gold { background: var(--foil); background-size: 220% 100%; border-color: var(--lava-edge); color: var(--gold-ink); }
+.icon-btn.icon-btn-gold { background: var(--foil) 50% 50% / 220% 100%; border-color: var(--lava-edge); color: var(--gold-ink); }
 .icon-btn .icon { width: 18px; height: 18px; }
 
 .chip {
