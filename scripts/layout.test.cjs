@@ -9,11 +9,16 @@ const path = require('node:path');
 const root = path.join(__dirname, '../public');
 const sizes = [[320,568], [390,844], [390,400], [480,280], [568,320], [640,360], [667,375], [844,390], [932,430], [1024,600], [768,1024], [1440,900], [2560,1440]];
 
-// With reduced motion every property still gets a .01 ms transition. A resize starts them, and an inherited size starts its own only when its parent's ends, so sizes can lag for a few frames.
+// Reduced motion shortens transitions to .01 ms, and an element that names no properties transitions all of them. After a resize its size can stay stale for more than two frames.
+// Resize observers can start more transitions once the first ones end, so each round is followed by two frames.
 const settle = page => page.evaluate(async () => {
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const twoFrames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const running = () => document.getAnimations().filter(animation => animation instanceof CSSTransition);
-  for (let moving = running(); moving.length; moving = running()) await Promise.allSettled(moving.map(animation => animation.finished));
+  await twoFrames();
+  for (let moving = running(); moving.length; moving = running()) {
+    await Promise.allSettled(moving.map(animation => animation.finished));
+    await twoFrames();
+  }
 });
 
 test('Every game screen contains its panels and scrolls only inside them', longTestLimit, async t => {
