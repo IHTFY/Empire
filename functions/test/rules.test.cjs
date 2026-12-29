@@ -295,6 +295,142 @@ test('members capture humans into an uncaptured leader\'s empire after the revea
   await assert.rejects(bob.ref('games/capture-early/captures/bob').set({ leader: 'alice', via: 'bob' }), /permission/i);
 });
 
+// Ben leads Cap and Fay, Dan leads Eve, and Mal is free, in a room whose round has started.
+const EMPIRES = {
+  locked: true,
+  users: Object.fromEntries(['ben', 'cap', 'fay', 'dan', 'eve', 'mal'].map(key => [key, player(key)])),
+  captures: { cap: { leader: 'ben', via: 'cap' }, fay: { leader: 'ben', via: 'fay' }, eve: { leader: 'dan', via: 'eve' } }
+};
+const seats = {};
+const as = (uid, id) => (seats[uid] ||= client(uid, `${uid}-empires`)).ref(`games/${id}`);
+const capturesIn = async id => (await request(`games/${id}/captures`, 'GET', undefined, true)).json();
+// Every write is refused, and none leaves a trace.
+async function refusesAll(id, writes) {
+  const before = await capturesIn(id);
+  await Promise.all(Object.entries(writes).map(([name, [uid, update]]) =>
+    assert.rejects(as(uid, id).update(update), /permission/i, name)));
+  assert.deepEqual(await capturesIn(id), before);
+}
+
+test('nobody outside a captured player\'s empire can move them to another leader', async () => {
+  await seed('rewrite', EMPIRES);
+  await refusesAll('rewrite', {
+    'a free member takes a captured player': ['mal', { 'captures/cap': { leader: 'mal', via: 'cap' } }],
+    'a free member hands them to someone else': ['mal', { 'captures/cap': { leader: 'dan', via: 'cap' } }],
+    'only the leader child': ['mal', { 'captures/cap/leader': 'mal' }],
+    'a rival leader': ['dan', { 'captures/cap': { leader: 'dan', via: 'cap' } }],
+    'a rival\'s follower': ['eve', { 'captures/cap': { leader: 'dan', via: 'cap' } }],
+    'a fellow follower': ['fay', { 'captures/cap': { leader: 'mal', via: 'cap' } }],
+    'their own leader': ['ben', { 'captures/cap': { leader: 'dan', via: 'cap' } }],
+    'dressed up as a follower moving with a captured leader': ['mal', { 'captures/cap': { leader: 'dan', via: 'ben', back: 'cap' } }],
+    'dressed up as an undo': ['mal', { 'captures/cap': { leader: 'mal', via: 'cap', back: 'cap' } }],
+    'a legal capture mixed with an illegal one': ['mal', { 'captures/mal': { leader: 'dan', via: 'mal' }, 'captures/cap': { leader: 'dan', via: 'cap' } }],
+    'a legal undo mixed with an illegal move': ['mal', { 'captures/eve': null, 'captures/cap': { leader: 'eve', via: 'cap' } }],
+    'a leader moved without consent, taking followers along': ['mal', {
+      'captures/ben': { leader: 'dan', via: 'ben' }, 'captures/cap': { leader: 'dan', via: 'ben', back: 'cap' }, 'captures/fay': { leader: 'dan', via: 'ben', back: 'fay' }
+    }],
+    'a visitor who is not a player': ['stranger', { 'captures/cap': { leader: 'dan', via: 'cap' } }]
+  });
+  // A player in another room is a stranger here.
+  await seed('rewrite-elsewhere', { ...EMPIRES, users: { ...EMPIRES.users, zoe: player('Zoe') } });
+  await refusesAll('rewrite', { 'a player from another room': ['zoe', { 'captures/cap': { leader: 'dan', via: 'cap' } }] });
+  assert.equal((await request('games/rewrite/captures/cap', 'PUT', { leader: 'dan', via: 'cap' })).status, 401);
+  // The captured player still decides for themselves.
+  await as('cap', 'rewrite').child('captures/cap').set({ leader: 'dan', via: 'cap' });
+  assert.deepEqual((await capturesIn('rewrite')).cap, { leader: 'dan', via: 'cap' });
+});
+
+test('no single update can rewrite how a captured player got there', async () => {
+  const { capturePlan } = await import('../../public/captures.js');
+  await seed('history', EMPIRES);
+  // Ben joins Dan and brings Cap and Fay.
+  await as('ben', 'history').update(capturePlan(EMPIRES.captures, 'ben', 'dan'));
+  assert.deepEqual((await capturesIn('history')).cap, { leader: 'dan', via: 'ben', back: 'cap' });
+  await refusesAll('history', {
+    'via': ['mal', { 'captures/cap/via': 'mal' }],
+    'via and leader': ['mal', { 'captures/cap': { leader: 'mal', via: 'ben', back: 'cap' } }],
+    'a longer history': ['mal', { 'captures/cap/back': 'eve/cap' }],
+    'a junk history': ['mal', { 'captures/cap/back': 'x'.repeat(2000) }],
+    'an erased history': ['mal', { 'captures/cap/back': null }],
+    'an erased history on a whole record': ['mal', { 'captures/cap': { leader: 'dan', via: 'ben' } }],
+    'an erased leader': ['mal', { 'captures/cap/leader': null }],
+    'an erased via': ['mal', { 'captures/cap/via': null }],
+    'a direct capture turned into a shared one': ['mal', { 'captures/eve': { leader: 'dan', via: 'ben', back: 'eve' } }],
+    'a history that skips a player still in the room': ['mal', { 'captures/cap': { leader: 'dan', via: 'cap' } }],
+    'an undo that keeps too much': ['mal', { 'captures/ben': null, 'captures/cap': { leader: 'ben', via: 'ben', back: 'cap' } }],
+    'an undo that invents history': ['mal', { 'captures/ben': null, 'captures/cap': { leader: 'ben', via: 'cap', back: 'eve' } }],
+    'an undo that sends a follower elsewhere': ['mal', { 'captures/ben': null, 'captures/cap': { leader: 'mal', via: 'cap' } }],
+    'a move that erases the followers\' leaders': ['mal', { 'captures/ben': null, 'captures/cap/leader': null, 'captures/cap/via': 'dan', 'captures/cap/back': 'ben/cap' }]
+  });
+});
+
+test('a follower only moves in the same update as their leader\'s own capture', async () => {
+  const { capturePlan } = await import('../../public/captures.js');
+  await seed('along', EMPIRES);
+  const plan = capturePlan(EMPIRES.captures, 'ben', 'dan');
+  await refusesAll('along', {
+    'the followers alone': ['ben', { 'captures/cap': plan['captures/cap'] }],
+    'a follower sent to a different leader': ['ben', { ...plan, 'captures/cap': { leader: 'mal', via: 'ben', back: 'cap' } }],
+    'a follower with a false history': ['ben', { ...plan, 'captures/cap': { leader: 'dan', via: 'ben', back: 'eve/cap' } }],
+    'a follower without a history': ['ben', { ...plan, 'captures/cap': { leader: 'dan', via: 'ben' } }],
+    'a rival\'s follower swept up too': ['ben', { ...plan, 'captures/mal': { leader: 'dan', via: 'ben', back: 'mal' } }]
+  });
+  // Either Ben or a follower may confirm. Both doing so at once settles on the same records.
+  await as('fay', 'along').update(plan);
+  await as('ben', 'along').update(plan);
+  await as('cap', 'along').update(plan);
+  assert.deepEqual(await capturesIn('along'), {
+    ben: { leader: 'dan', via: 'ben' }, cap: { leader: 'dan', via: 'ben', back: 'cap' }, fay: { leader: 'dan', via: 'ben', back: 'fay' }, eve: { leader: 'dan', via: 'eve' }
+  });
+  // A follower left behind by an update that skipped them has no say over where Ben goes next.
+  await seed('behind', { ...EMPIRES, captures: { ...EMPIRES.captures, ben: { leader: 'dan', via: 'ben' } } });
+  await refusesAll('behind', { 'a follower left behind': ['fay', { 'captures/ben': { leader: 'mal', via: 'ben' } }] });
+});
+
+test('nested captures undo one step at a time, by anyone in the room and twice at once', async () => {
+  const { capturePlan, releasePlan } = await import('../../public/captures.js');
+  await seed('nested', EMPIRES);
+  await as('cap', 'nested').update(capturePlan(EMPIRES.captures, 'ben', 'dan'));
+  const second = await capturesIn('nested');
+  await as('eve', 'nested').update(capturePlan(second, 'dan', 'mal'));
+  const third = await capturesIn('nested');
+  assert.deepEqual(third.cap, { leader: 'mal', via: 'dan', back: 'ben/cap' });
+  const undo = async (key, before) => {
+    const update = releasePlan(before, key, EMPIRES.users);
+    await as('mal', 'nested').update(update);
+    await as('cap', 'nested').update(update);
+  };
+  await undo('dan', third);
+  assert.deepEqual(await capturesIn('nested'), second);
+  await undo('ben', second);
+  assert.deepEqual(await capturesIn('nested'), EMPIRES.captures);
+});
+
+test('cleaning a departed player out of the undo history changes nothing else', async () => {
+  const deep = {
+    ...EMPIRES,
+    captures: {
+      cap: { leader: 'mal', via: 'dan', back: 'ben/cap' }, fay: { leader: 'mal', via: 'dan', back: 'ben/fay' },
+      ben: { leader: 'mal', via: 'dan', back: 'ben' }, eve: { leader: 'mal', via: 'dan', back: 'eve' }, dan: { leader: 'mal', via: 'dan' }
+    }
+  };
+  await seed('cleanup', deep);
+  await refusesAll('cleanup', {
+    'dropping someone else who is still here': ['fay', { 'captures/cap': { leader: 'mal', via: 'dan', back: 'cap' } }],
+    'dropping several still here at once': ['ben', { 'captures/cap': { leader: 'mal', via: 'cap' } }],
+    'dropping yourself and changing the leader': ['ben', { 'captures/cap': { leader: 'eve', via: 'dan', back: 'cap' } }]
+  });
+  const { users: { ben, dan, ...rest } } = deep;
+  // Ben has left: any member may finish the cleanup, but only of Ben.
+  await seed('cleanup-second', { ...deep, users: { ...rest, dan } });
+  await refusesAll('cleanup-second', { 'dropping a player still here with the departed one': ['fay', { 'captures/cap': { leader: 'mal', via: 'cap' } }] });
+  await as('fay', 'cleanup-second').child('captures/cap').set({ leader: 'mal', via: 'dan', back: 'cap' });
+  // Dan has left.
+  await seed('cleanup-first', { ...deep, users: { ...rest, ben } });
+  await refusesAll('cleanup-first', { 'dropping a player still here with the departed one': ['fay', { 'captures/cap': { leader: 'mal', via: 'cap' } }] });
+  await as('fay', 'cleanup-first').child('captures/cap').set({ leader: 'mal', via: 'ben', back: 'cap' });
+});
+
 test('a departed leader\'s follower can be claimed and can lead once their record is cleared', async () => {
   const cara = client('cara', 'cara-orphans');
   await seed('orphans', {
