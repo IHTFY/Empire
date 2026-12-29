@@ -133,34 +133,48 @@ async function roomSeats(change, context) {
 // Firebase refuses a write that would start more than 1,000 function runs. Removing a seat starts
 // one (roomEmptied), and clearing a secret starts two (prepareVoice, revealRemoved).
 const REMOVE_AT_ONCE = 300;
+const batches = ids => Array.from({ length: Math.ceil(ids.length / REMOVE_AT_ONCE) },
+  (_, i) => ids.slice(i * REMOVE_AT_ONCE, (i + 1) * REMOVE_AT_ONCE));
+
 // Someone can leave and the round can start at any moment. Start refuses a room over the limit and
 // nobody joins after it, so removing only while the room is still over never touches a started
 // round. The reveal takes only the secrets of players in the room, so secrets can go later. Bots'
-// secrets are cleared once every seat is gone, or a crowd of them would make the reset too big for
+// secrets are cleared whatever else fails, or a crowd of them would make the reset too big for
 // Firebase. A player's secret stays until the reset: nobody can read it, and clearing it could take
-// the new one of a player who has joined again. A crowd joining at once can make the transaction
-// run out of retries, so it gets a few more runs.
-async function removeLate(room, late, over, tries = 5) {
+// the new one of a player who has joined again.
+async function removeLate(room, late, over) {
+  const removed = [];
+  const removing = batches(late).reduce(async (previous, batch) => {
+    await previous;
+    if (removed.length < over) removed.push(...await removeBatch(room, batch, over - removed.length));
+  }, Promise.resolve());
+  const [seats] = await Promise.allSettled([removing]);
+  const secrets = await Promise.allSettled(batches(removed.filter(id => BOT_KEY.test(id)))
+    .map(bots => room.child('secrets').update(Object.fromEntries(bots.map(id => [id, null])))));
+  const failed = [seats, ...secrets].find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+// Returns the players it removed. A crowd joining at once can make the transaction run out of
+// retries, so it gets a few more runs.
+async function removeBatch(room, batch, over, tries = 5) {
   let removed = [];
   try {
     await room.child('users').transaction(users => {
       removed = [];
       // Ask the server to retry an empty local cache before counting the players.
       if (users === null) return null;
-      const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS, REMOVE_AT_ONCE);
-      removed = late.filter(id => users[id]).slice(0, Math.max(0, extra));
+      const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS);
+      removed = batch.filter(id => users[id]).slice(0, Math.max(0, extra));
       if (removed.length === 0) return undefined;
       removed.forEach(id => { delete users[id]; });
       return users;
     });
   } catch (err) {
     if (err.message !== 'maxretry' || tries === 0) throw err;
-    await removeLate(room, late, over, tries - 1);
-    return;
+    return removeBatch(room, batch, over, tries - 1);
   }
-  if (removed.length === REMOVE_AT_ONCE) await removeLate(room, late, over - removed.length);
-  const bots = removed.filter(id => BOT_KEY.test(id));
-  if (bots.length > 0) await room.child('secrets').update(Object.fromEntries(bots.map(id => [id, null])));
+  return removed;
 }
 
 // Someone can join or leave between reading the roster and writing the flag, so read both again

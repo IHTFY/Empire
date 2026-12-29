@@ -289,14 +289,18 @@ test('a crowd of bots is removed in writes small enough for Firebase to accept',
   const store = harness({ games: { room: seated(roster(5)) } });
   const removals = { users: [], secrets: [] };
   const wrap = (ref, name) => {
-    const counted = method => async change => {
+    const transaction = async change => {
       const count = () => Object.keys(store.data.games.room[name]).length;
-      const before = removals[name] && count();
-      const result = await ref[method](change);
+      const before = count();
+      const result = await ref.transaction(change);
       removals[name]?.push(before - count());
       return result;
     };
-    return { ...ref, child: key => wrap(ref.child(key), key), transaction: counted('transaction'), update: counted('update') };
+    const update = change => {
+      removals[name]?.push(Object.keys(change).length);
+      return ref.update(change);
+    };
+    return { ...ref, child: key => wrap(ref.child(key), key), transaction, update };
   };
   const database = { ref: target => wrap(store.ref(target)) };
   const h = { ...harness({}, {}, { database }), data: store.data };
@@ -304,6 +308,9 @@ test('a crowd of bots is removed in writes small enough for Firebase to accept',
   const { room } = h.data.games;
   assert.equal(ids(room).length, 30);
   assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
+  const total = counts => counts.reduce((sum, count) => sum + count, 0);
+  assert.equal(total(removals.users), 1075);
+  assert.equal(total(removals.secrets), 1075);
   // One write may start at most 1,000 functions: one for each seat and one for the roster, or two for each secret.
   assert.ok(removals.users.every(removed => removed + 1 <= 1000), `removed ${removals.users}`);
   assert.ok(removals.secrets.every(removed => removed * 2 <= 1000), `cleared ${removals.secrets}`);
@@ -431,12 +438,23 @@ test('a late player is still removed when a crowd of joins uses up the retries',
   }));
 });
 
-test('seats past the limit are all removed even if clearing the secrets fails', async () => {
-  const store = harness({ games: { room: seated(roster(5)) } });
-  const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)), update: () => Promise.reject(new Error('disconnect')) });
-  const h = { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } }), data: store.data };
-  await assert.rejects(rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 500 }, (_, i) => bot(i))) })(), /disconnect/);
-  assert.equal(ids(h.data.games.room).length, 30);
+test('one failed write leaves at most one batch of secrets from removed bots', async () => {
+  const crowd = Object.assign({}, ...Array.from({ length: 1100 }, (_, i) => bot(i)));
+  // Refuses the second write of one kind.
+  const refusing = async kind => {
+    const store = harness({ games: { room: seated(roster(5)) } });
+    let writes = 0;
+    const wrap = (ref, name) => {
+      const run = method => change => name === kind && ++writes === 2 ? Promise.reject(new Error('disconnect')) : ref[method](change);
+      return { ...ref, child: key => wrap(ref.child(key), key), transaction: run('transaction'), update: run('update') };
+    };
+    const h = { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } }), data: store.data };
+    await assert.rejects(rosterWrite(h, { add: crowd })(), /disconnect/);
+    const { room } = store.data.games;
+    return { seats: ids(room).length, left: Object.keys(room.secrets).filter(id => !room.users[id]).length };
+  };
+  assert.deepEqual(await refusing('secrets'), { seats: 30, left: 300 });
+  assert.deepEqual(await refusing('users'), { seats: 805, left: 0 });
 });
 
 test('a reset empties a full room', async () => {
