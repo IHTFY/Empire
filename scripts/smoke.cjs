@@ -70,9 +70,7 @@ async function playerLimit(alice, bob, guest, late) {
   const bots = await Promise.all(Array.from({ length: 28 }, () => addBot(alice, id)));
   // Two people take the last seat at the same moment; afterward, thirty are in the room.
   await Promise.allSettled([join(bob, id, 'Bob', 'apple'), join(guest, id, 'Guest', 'pear')]);
-  // The late one's secret is cleared just after the seat.
-  const crowded = await waitFor(`games/${id}`, room => room.full === true && seats(room) === 30 &&
-    Object.keys(room.secrets).sort().join() === Object.keys(room.users).sort().join());
+  const crowded = await waitFor(`games/${id}`, room => room.full === true && seats(room) === 30);
   await assert.rejects(join(late, id, 'Late', 'plum'), /permission/i);
   await assert.rejects(addBot(alice, id), /permission/i);
   // A removed bot frees its seat.

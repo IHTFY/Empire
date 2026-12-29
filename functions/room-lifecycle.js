@@ -131,27 +131,33 @@ async function roomSeats(change, context) {
 }
 
 // Firebase refuses a write that would start more than 1,000 function runs, and removing one entry
-// starts up to three (roomEmptied, prepareVoice, revealRemoved).
+// starts one (roomEmptied).
 const REMOVE_AT_ONCE = 300;
 // Someone can leave and the round can start at any moment. Start refuses a room over the limit and
 // nobody joins after it, so removing only while the room is still over never touches a started
-// round. The secrets go in a second write, which a start can precede: it reveals the names of the
-// players in the room and ignores any other secret.
-async function removeLate(room, late, over) {
+// round. The secrets stay until the round is reset: nobody can read them, the reveal takes only
+// those of players in the room, and clearing one later could take a new one from a player who has
+// joined again. A crowd joining at once can make the transaction run out of retries, so it gets a
+// few more runs.
+async function removeLate(room, late, over, tries = 5) {
   let removed = [];
-  await room.child('users').transaction(users => {
-    removed = [];
-    // Ask the server to retry an empty local cache before counting the players.
-    if (users === null) return null;
-    const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS, REMOVE_AT_ONCE);
-    removed = late.filter(id => users[id]).slice(0, Math.max(0, extra));
-    if (removed.length === 0) return undefined;
-    removed.forEach(id => { delete users[id]; });
-    return users;
-  });
-  if (removed.length === 0) return;
-  await room.child('secrets').update(Object.fromEntries(removed.map(id => [id, null])));
-  await removeLate(room, late, over - removed.length);
+  try {
+    await room.child('users').transaction(users => {
+      removed = [];
+      // Ask the server to retry an empty local cache before counting the players.
+      if (users === null) return null;
+      const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS, REMOVE_AT_ONCE);
+      removed = late.filter(id => users[id]).slice(0, Math.max(0, extra));
+      if (removed.length === 0) return undefined;
+      removed.forEach(id => { delete users[id]; });
+      return users;
+    });
+  } catch (err) {
+    if (err.message !== 'maxretry' || tries === 0) throw err;
+    await removeLate(room, late, over, tries - 1);
+    return;
+  }
+  if (removed.length > 0 && removed.length < over) await removeLate(room, late, over - removed.length);
 }
 
 // Someone can join or leave between reading the roster and writing the flag, so read both again

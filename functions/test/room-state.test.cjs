@@ -257,7 +257,6 @@ test('players who joined in time keep their seats, whatever order the triggers r
     await order.reduce((previous, i) => previous.then(triggers[i]), Promise.resolve());
     const { room } = h.data.games;
     assert.deepEqual(ids(room), [...Object.keys(roster(28)), 'lee', 'mia'].sort());
-    assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
     assert.equal(room.full, true);
   }));
 });
@@ -278,7 +277,6 @@ test('bots past the limit are removed newest first, and never the ones already t
   await rosterWrite(crowded, { add: Object.assign({ lee: { real: 'Lee' } }, ...Array.from({ length: 500 }, (_, i) => bot(i))) })();
   const { room } = crowded.data.games;
   assert.deepEqual(ids(room), ['lee', ...Object.keys(roster(5, 24))].sort());
-  assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
   assert.equal(room.full, true);
   // A script can pick a key that sorts before the bots already in the room.
   const full = harness({ games: { room: seated(roster(5, 25)) } });
@@ -300,9 +298,9 @@ test('a crowd of bots is removed in writes small enough for Firebase to accept',
   const h = { ...harness({}, {}, { database }), data: store.data };
   await rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 900 }, (_, i) => bot(i))) })();
   assert.equal(ids(h.data.games.room).length, 30);
-  // Each removal can start three functions, and one write may start at most 1,000.
+  // Each removal starts a function, and one write may start at most 1,000.
   assert.equal(removals.reduce((total, removed) => total + removed, 0), 875);
-  assert.ok(removals.every(removed => removed * 3 < 1000), `removed ${removals}`);
+  assert.ok(removals.every(removed => removed < 1000), `removed ${removals}`);
 });
 
 test('a revealed round and a room from before the limit keep their players', async () => {
@@ -356,36 +354,22 @@ test('writes that never stop elsewhere in the room cannot keep the limit from be
   assert.equal(h.data.games.room.full, true);
 });
 
-// Runs `between` just before the write that starts removing `key` entries, after the roster was read.
-const beforeRemoving = (key, initial, between) => {
-  const store = harness(initial, { recording: async () => null });
-  let pending = between;
-  const run = async () => {
-    const next = pending;
-    pending = null;
-    await next?.(store);
-  };
-  const wrap = (ref, parent) => ({ ...ref,
-    child: name => wrap(ref.child(name), name),
-    update: async updates => {
-      if (parent === key || Object.keys(updates).some(name => name.startsWith(`${key}/`))) await run();
-      return ref.update(updates);
-    },
-    transaction: async change => {
-      if (parent === key) await run();
-      return ref.transaction(change);
-    } });
-  const h = harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } });
-  return { ...h, data: store.data };
+// Changes how the transaction that removes late players runs.
+const removing = (users, transact) => {
+  const store = harness({ games: { room: { ...seated(users), secrets: Object.fromEntries(Object.keys(users).map(id => [id, `${id}-name`])) } } },
+    { recording: async () => null });
+  const wrap = (ref, name) => ({ ...ref, child: key => wrap(ref.child(key), key),
+    transaction: change => name === 'users' ? transact(() => ref.transaction(change), store) : ref.transaction(change) });
+  return { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } }), data: store.data };
 };
 const begin = store => store.exports.flashNames({ text: 'room' }, { auth: { uid: 'player0' } });
-const named = users => ({ games: { room: { ...seated(users), secrets: Object.fromEntries(Object.keys(users).map(id => [id, `${id}-name`])) } } });
 
 test('nobody is removed when someone leaves and the round starts first', async () => {
   let left;
-  const h = beforeRemoving('users', named(roster(30)), async store => {
+  const h = removing(roster(30), async (remove, store) => {
     left = rosterWrite(store, { remove: ['player3'] });
     await begin(store);
+    return remove();
   });
   await joins(h, 'lee')[0]();
   await left();
@@ -396,15 +380,49 @@ test('nobody is removed when someone leaves and the round starts first', async (
   assert.deepEqual([...room.nameOwners].sort(), ids(room));
 });
 
-test('a round started before the late secret is cleared reveals only players in the room', async () => {
-  const h = beforeRemoving('secrets', named(roster(30)), begin);
+test('a round started right after a late player is removed reveals only players in the room', async () => {
+  const h = removing(roster(30), async (remove, store) => {
+    store.data.games.room.secrets.lee = 'lee-name';
+    const result = await remove();
+    await begin(store);
+    return result;
+  });
   await joins(h, 'lee')[0]();
   const { room } = h.data.games;
   assert.equal(room.locked, true);
   assert.deepEqual(ids(room), Object.keys(roster(30)).sort());
   assert.deepEqual([...room.nameOwners].sort(), ids(room));
   assert.deepEqual([...room.names].sort(), ids(room).map(id => `${id}-name`).sort());
-  assert.equal(room.secrets.lee, undefined);
+});
+
+test('a player who joins again right after being removed keeps the new secret', async () => {
+  let removals = 0;
+  const h = removing(roster(30), async (remove, store) => {
+    const result = await remove();
+    if (removals++ > 0) return result;
+    const { room } = store.data.games;
+    delete room.users.player3;
+    room.users.lee = { real: 'Lee', clan: 'Lee' };
+    room.secrets.lee = 'plum';
+    return result;
+  });
+  await joins(h, 'lee')[0]();
+  assert.ok(h.data.games.room.users.lee);
+  assert.equal(h.data.games.room.secrets.lee, 'plum');
+});
+
+test('a late player is still removed when a crowd of joins uses up the retries', async () => {
+  let refusals = 2;
+  const h = removing(roster(30), remove => refusals-- > 0 ? Promise.reject(new Error('maxretry')) : remove());
+  await joins(h, 'lee')[0]();
+  assert.deepEqual(ids(h.data.games.room), Object.keys(roster(30)).sort());
+  // It gives up in the end, and other errors are not retried.
+  await Promise.all([['maxretry', 6], ['disconnect', 1]].map(async ([message, expected]) => {
+    let runs = 0;
+    const failing = removing(roster(30), () => { runs++; return Promise.reject(new Error(message)); });
+    await assert.rejects(joins(failing, 'lee')[0](), new RegExp(message));
+    assert.equal(runs, expected);
+  }));
 });
 
 test('a reset empties a full room', async () => {
