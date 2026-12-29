@@ -203,6 +203,32 @@ test('a start transaction freezes submissions and admits only one concurrent cla
   await assert.rejects(outsider.ref('games/reset-submit').update({ 'users/outsider': player('Guest'), 'secrets/outsider': 'pear' }), /permission/i);
 });
 
+test('names saved at the same moment cannot pass the speech limits or pay twice for a word', async () => {
+  const { harness } = require('./support/functions.cjs');
+  const app = initializeApp({ projectId: namespace, databaseURL: `https://${namespace}.firebaseio.com` }, 'rules-voice');
+  apps.push(app);
+  const database = getDatabase(app);
+  await database.ref('meta/voiceSampleVoice').set('en-US-Chirp3-HD-Enceladus');
+  const paid = [];
+  // Answers in place of the speech service, which tests never contact.
+  const fetch = async (url, { body }) => {
+    paid.push(JSON.parse(body).input.text);
+    return { ok: true, json: async () => ({ audioContent: 'clip' }) };
+  };
+  const h = harness({}, {}, { database, fetch });
+  const save = (name, uid, gameId) => h.exports.prepareVoice(
+    { before: h.snapshot(null), after: h.snapshot(name) }, { auth: { uid }, params: { gameId, userId: uid } });
+  await Promise.all(['one', 'two', 'three'].map(room => save('otter', `${room}-host`, room)));
+  assert.deepEqual(paid, ['otter']);
+  await Promise.all(Array.from({ length: 200 }, (_, i) => save(`word ${i}`.padEnd(24, 'x'), 'mallory', 'voices')));
+  const spent = Object.values((await database.ref('meta/spent').once('value')).val());
+  const mallory = spent.reduce((sum, day) => sum + (day.players.mallory || 0), 0);
+  assert.equal(paid.join('').length, 5 + mallory);
+  assert.equal(mallory, 3000);
+  await assert.rejects(alice.ref('meta/spent').once('value'), /permission/i);
+  await assert.rejects(alice.ref('meta/spent').remove(), /permission/i);
+});
+
 test('reveal ownership stays private while the playback indexes remain public', async () => {
   await seed('private-owners', { locked: true, names: ['otter', 'apple'], nameOwners: ['alice', 'bob'], replay: { indexes: [0, 1], count: 2 } });
   assert.equal((await request('games/private-owners/nameOwners', 'GET')).status, 401);

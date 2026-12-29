@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { db, functions, ServerValue } = require('./firebase');
-const { recording, recordNames } = require('./voice');
+const { recording, recordNames, payerOf } = require('./voice');
 const { updateReveal } = require('./reveal-state');
 
 function shuffle(a) {
@@ -88,7 +88,7 @@ async function flashNames(data, context) {
     return true;
   }
   const names = claim.snapshot.val().names;
-  const voice = reuseVoice ? null : recordNames(gameRef, names, revealId);
+  const voice = reuseVoice ? null : recordNames(gameRef, names, revealId, { uid: context.auth.uid, gameId: gameID });
   const ready = voice ? await voice.ready : {};
   await updateReveal(gameRef, revealId, game => {
     if (game.state !== 'shuffling') return undefined;
@@ -121,7 +121,7 @@ async function revealRemoved(snapshot, context) {
   if (!game.locked || !Array.isArray(game.names) || !game.names.includes(name) || game.eliminated?.[userId] !== true) {
     return null;
   }
-  const audio = await recording(name).catch(() => null);
+  const audio = await recording(name, payerOf(context)).catch(() => null);
   const entry = { name, at: ServerValue.TIMESTAMP };
   if (audio) entry.voice = audio;
   await gameRef.transaction(current => {
