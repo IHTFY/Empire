@@ -289,15 +289,20 @@ test('bots past the limit are removed newest first, and never the ones already t
 test('a crowd of bots is removed in writes small enough for Firebase to accept', async () => {
   const store = harness({ games: { room: seated(roster(5)) } });
   const removals = [];
-  const database = { ref: target => ({ ...store.ref(target), update: async updates => {
-    removals.push(Object.keys(updates).filter(key => key.startsWith('users/')).length);
-    await store.ref(target).update(updates);
-  } }) };
+  const count = () => Object.keys(store.data.games.room.users).length;
+  const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)), transaction: async change => {
+    const before = count();
+    const result = await ref.transaction(change);
+    removals.push(before - count());
+    return result;
+  } });
+  const database = { ref: target => wrap(store.ref(target)) };
   const h = { ...harness({}, {}, { database }), data: store.data };
   await rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 900 }, (_, i) => bot(i))) })();
   assert.equal(ids(h.data.games.room).length, 30);
   // Each removal can start three functions, and one write may start at most 1,000.
-  assert.ok(removals.every(count => count * 3 < 1000), `removed ${removals}`);
+  assert.equal(removals.reduce((total, removed) => total + removed, 0), 875);
+  assert.ok(removals.every(removed => removed * 3 < 1000), `removed ${removals}`);
 });
 
 test('a revealed round and a room from before the limit keep their players', async () => {
@@ -349,6 +354,57 @@ test('writes that never stop elsewhere in the room cannot keep the limit from be
   await joins(h, 'lee')[0]();
   assert.deepEqual(ids(h.data.games.room), Object.keys(roster(30)).sort());
   assert.equal(h.data.games.room.full, true);
+});
+
+// Runs `between` just before the write that starts removing `key` entries, after the roster was read.
+const beforeRemoving = (key, initial, between) => {
+  const store = harness(initial, { recording: async () => null });
+  let pending = between;
+  const run = async () => {
+    const next = pending;
+    pending = null;
+    await next?.(store);
+  };
+  const wrap = (ref, parent) => ({ ...ref,
+    child: name => wrap(ref.child(name), name),
+    update: async updates => {
+      if (parent === key || Object.keys(updates).some(name => name.startsWith(`${key}/`))) await run();
+      return ref.update(updates);
+    },
+    transaction: async change => {
+      if (parent === key) await run();
+      return ref.transaction(change);
+    } });
+  const h = harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } });
+  return { ...h, data: store.data };
+};
+const begin = store => store.exports.flashNames({ text: 'room' }, { auth: { uid: 'player0' } });
+const named = users => ({ games: { room: { ...seated(users), secrets: Object.fromEntries(Object.keys(users).map(id => [id, `${id}-name`])) } } });
+
+test('nobody is removed when someone leaves and the round starts first', async () => {
+  let left;
+  const h = beforeRemoving('users', named(roster(30)), async store => {
+    left = rosterWrite(store, { remove: ['player3'] });
+    await begin(store);
+  });
+  await joins(h, 'lee')[0]();
+  await left();
+  const { room } = h.data.games;
+  assert.equal(room.locked, true);
+  assert.ok(room.users.lee);
+  assert.equal(ids(room).length, 30);
+  assert.deepEqual([...room.nameOwners].sort(), ids(room));
+});
+
+test('a round started before the late secret is cleared reveals only players in the room', async () => {
+  const h = beforeRemoving('secrets', named(roster(30)), begin);
+  await joins(h, 'lee')[0]();
+  const { room } = h.data.games;
+  assert.equal(room.locked, true);
+  assert.deepEqual(ids(room), Object.keys(roster(30)).sort());
+  assert.deepEqual([...room.nameOwners].sort(), ids(room));
+  assert.deepEqual([...room.names].sort(), ids(room).map(id => `${id}-name`).sort());
+  assert.equal(room.secrets.lee, undefined);
 });
 
 test('a reset empties a full room', async () => {

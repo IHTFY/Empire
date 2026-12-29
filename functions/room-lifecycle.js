@@ -115,8 +115,8 @@ async function roomEmptied(snapshot, context) {
 // or a script adding many bots at once) can still pass the limit. The write that took the room past
 // it is the late one, whatever order the triggers run in, so only what that write added is removed:
 // the newest bots first, then the player. That removal changes the roster, so this runs again after
-// it. No transaction: anyone with the room code can write their own presence often enough to make
-// one on the room run out of retries.
+// it. No transaction on the room: anyone with the room code can write their own presence often
+// enough to make one run out of retries.
 async function roomSeats(change, context) {
   const room = db.ref(`games/${context.params.gameId}`);
   await markFull(room);
@@ -125,21 +125,33 @@ async function roomSeats(change, context) {
   const over = Object.keys(after).length - MAX_PLAYERS;
   const added = Object.keys(after).filter(id => !before[id]).sort().reverse();
   if (over <= 0 || added.length === 0) return null;
-  const present = Object.keys((await room.child('users').once('value')).val() || {});
   const bots = added.filter(id => isBot(id, after[id]));
-  const late = [...bots, ...added.filter(id => !bots.includes(id))].filter(id => present.includes(id))
-    .slice(0, Math.max(0, Math.min(over, present.length - MAX_PLAYERS)));
-  await removeEntries(room, late);
+  await removeLate(room, [...bots, ...added.filter(id => !bots.includes(id))], over);
   return null;
 }
 
 // Firebase refuses a write that would start more than 1,000 function runs, and removing one entry
 // starts up to three (roomEmptied, prepareVoice, revealRemoved).
 const REMOVE_AT_ONCE = 300;
-async function removeEntries(room, ids) {
-  if (ids.length === 0) return;
-  await room.update(Object.fromEntries(ids.slice(0, REMOVE_AT_ONCE).flatMap(id => [[`users/${id}`, null], [`secrets/${id}`, null]])));
-  await removeEntries(room, ids.slice(REMOVE_AT_ONCE));
+// Someone can leave and the round can start at any moment. Start refuses a room over the limit and
+// nobody joins after it, so removing only while the room is still over never touches a started
+// round. The secrets go in a second write, which a start can precede: it reveals the names of the
+// players in the room and ignores any other secret.
+async function removeLate(room, late, over) {
+  let removed = [];
+  await room.child('users').transaction(users => {
+    removed = [];
+    // Ask the server to retry an empty local cache before counting the players.
+    if (users === null) return null;
+    const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS, REMOVE_AT_ONCE);
+    removed = late.filter(id => users[id]).slice(0, Math.max(0, extra));
+    if (removed.length === 0) return undefined;
+    removed.forEach(id => { delete users[id]; });
+    return users;
+  });
+  if (removed.length === 0) return;
+  await room.child('secrets').update(Object.fromEntries(removed.map(id => [id, null])));
+  await removeLate(room, late, over - removed.length);
 }
 
 // Someone can join or leave between reading the roster and writing the flag, so read both again
