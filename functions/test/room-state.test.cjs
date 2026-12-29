@@ -277,6 +277,7 @@ test('bots past the limit are removed newest first, and never the ones already t
   await rosterWrite(crowded, { add: Object.assign({ lee: { real: 'Lee' } }, ...Array.from({ length: 500 }, (_, i) => bot(i))) })();
   const { room } = crowded.data.games;
   assert.deepEqual(ids(room), ['lee', ...Object.keys(roster(5, 24))].sort());
+  assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
   assert.equal(room.full, true);
   // A script can pick a key that sorts before the bots already in the room.
   const full = harness({ games: { room: seated(roster(5, 25)) } });
@@ -286,21 +287,26 @@ test('bots past the limit are removed newest first, and never the ones already t
 
 test('a crowd of bots is removed in writes small enough for Firebase to accept', async () => {
   const store = harness({ games: { room: seated(roster(5)) } });
-  const removals = [];
-  const count = () => Object.keys(store.data.games.room.users).length;
-  const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)), transaction: async change => {
-    const before = count();
-    const result = await ref.transaction(change);
-    removals.push(before - count());
-    return result;
-  } });
+  const removals = { users: [], secrets: [] };
+  const wrap = (ref, name) => {
+    const counted = method => async change => {
+      const count = () => Object.keys(store.data.games.room[name]).length;
+      const before = removals[name] && count();
+      const result = await ref[method](change);
+      removals[name]?.push(before - count());
+      return result;
+    };
+    return { ...ref, child: key => wrap(ref.child(key), key), transaction: counted('transaction'), update: counted('update') };
+  };
   const database = { ref: target => wrap(store.ref(target)) };
   const h = { ...harness({}, {}, { database }), data: store.data };
-  await rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 900 }, (_, i) => bot(i))) })();
-  assert.equal(ids(h.data.games.room).length, 30);
-  // Each removal starts a function, and one write may start at most 1,000.
-  assert.equal(removals.reduce((total, removed) => total + removed, 0), 875);
-  assert.ok(removals.every(removed => removed < 1000), `removed ${removals}`);
+  await rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 1100 }, (_, i) => bot(i))) })();
+  const { room } = h.data.games;
+  assert.equal(ids(room).length, 30);
+  assert.deepEqual(Object.keys(room.secrets).sort(), ids(room));
+  // One write may start at most 1,000 functions: one for each seat and one for the roster, or two for each secret.
+  assert.ok(removals.users.every(removed => removed + 1 <= 1000), `removed ${removals.users}`);
+  assert.ok(removals.secrets.every(removed => removed * 2 <= 1000), `cleared ${removals.secrets}`);
 });
 
 test('a revealed round and a room from before the limit keep their players', async () => {
@@ -423,6 +429,14 @@ test('a late player is still removed when a crowd of joins uses up the retries',
     await assert.rejects(joins(failing, 'lee')[0](), new RegExp(message));
     assert.equal(runs, expected);
   }));
+});
+
+test('seats past the limit are all removed even if clearing the secrets fails', async () => {
+  const store = harness({ games: { room: seated(roster(5)) } });
+  const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)), update: () => Promise.reject(new Error('disconnect')) });
+  const h = { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } }), data: store.data };
+  await assert.rejects(rosterWrite(h, { add: Object.assign({}, ...Array.from({ length: 500 }, (_, i) => bot(i))) })(), /disconnect/);
+  assert.equal(ids(h.data.games.room).length, 30);
 });
 
 test('a reset empties a full room', async () => {

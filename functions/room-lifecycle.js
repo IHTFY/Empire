@@ -130,15 +130,16 @@ async function roomSeats(change, context) {
   return null;
 }
 
-// Firebase refuses a write that would start more than 1,000 function runs, and removing one entry
-// starts one (roomEmptied).
+// Firebase refuses a write that would start more than 1,000 function runs. Removing a seat starts
+// one (roomEmptied), and clearing a secret starts two (prepareVoice, revealRemoved).
 const REMOVE_AT_ONCE = 300;
 // Someone can leave and the round can start at any moment. Start refuses a room over the limit and
 // nobody joins after it, so removing only while the room is still over never touches a started
-// round. The secrets stay until the round is reset: nobody can read them, the reveal takes only
-// those of players in the room, and clearing one later could take a new one from a player who has
-// joined again. A crowd joining at once can make the transaction run out of retries, so it gets a
-// few more runs.
+// round. The reveal takes only the secrets of players in the room, so secrets can go later. Bots'
+// secrets are cleared once every seat is gone, or a crowd of them would make the reset too big for
+// Firebase. A player's secret stays until the reset: nobody can read it, and clearing it could take
+// the new one of a player who has joined again. A crowd joining at once can make the transaction
+// run out of retries, so it gets a few more runs.
 async function removeLate(room, late, over, tries = 5) {
   let removed = [];
   try {
@@ -157,7 +158,9 @@ async function removeLate(room, late, over, tries = 5) {
     await removeLate(room, late, over, tries - 1);
     return;
   }
-  if (removed.length > 0 && removed.length < over) await removeLate(room, late, over - removed.length);
+  if (removed.length === REMOVE_AT_ONCE) await removeLate(room, late, over - removed.length);
+  const bots = removed.filter(id => BOT_KEY.test(id));
+  if (bots.length > 0) await room.child('secrets').update(Object.fromEntries(bots.map(id => [id, null])));
 }
 
 // Someone can join or leave between reading the roster and writing the flag, so read both again
