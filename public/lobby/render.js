@@ -9,7 +9,7 @@ import { tableAvatarSizes } from './crest-sizing.js';
 const SEAT_GLIDE_MS = 700;
 
 // Owns the stable roster order and player DOM elements. It renders snapshots and delegates database actions.
-export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, removeWatcher, capturePlayer, claimCapture, dropClaim, releasePlayer, onCapture }) {
+export function createLobby({ getRoom, getUid, ui, isRevealing, now = Date.now, removePlayer, removeWatcher, capturePlayer, claimCapture, dropClaim, releasePlayer, onCapture }) {
   const startButton = $('revealSecrets');
   const tableCenter = $('tableCenter');
   const colors = ['#4F63D9', '#0E8A74', '#B5487A', '#C0662B', '#6D4FC2', '#2E7FB8', '#8A7A12', '#A8433F'];
@@ -60,7 +60,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   }
 
   function minutesAgo(time) {
-    const minutes = Math.floor((Date.now() - time) / 60000);
+    const minutes = Math.floor((now() - time) / 60000);
     return minutes < 1 ? 'just now' : `${minutes}m ago`;
   }
 
@@ -123,7 +123,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       color: bot ? '#2B3170' : offline ? '#3A3E63' : colorFor(key),
       crest,
       crestKey: crest ? crestString(crest) : '',
-      removable: !you && (bot || (offline && Date.now() - seen.lastSeen > OFFLINE_KICK_MS))
+      removable: !you && (bot || (offline && now() - seen.lastSeen > OFFLINE_KICK_MS))
     };
   }
 

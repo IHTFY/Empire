@@ -104,6 +104,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   lobby = createLobby({
     getRoom, getUid, ui,
     isRevealing: () => reveal.isRevealing(),
+    now: () => reveal ? reveal.serverNow() : Date.now(),
     removePlayer: rooms.removePlayer,
     removeWatcher: rooms.removeWatcher,
     capturePlayer: rooms.capturePlayer,

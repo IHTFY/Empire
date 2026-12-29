@@ -488,3 +488,66 @@ test('Mid-glide buttons stay at 0px hit-pad even when the glide starts or passes
   });
   assert.deepEqual(await visiblePads(), ['11px'], 'buttons appearing after the glide finishes get settled pads immediately');
 });
+
+test('Offline removal button and duration follow the provided server clock instead of the device clock', testLimit, async t => {
+  const page = await openLobby(t);
+  const result = await page.evaluate(async () => {
+    const { createLobby } = await import('/lobby/render.js');
+    const { OFFLINE_KICK_MS } = await import('/config.js');
+    window.lobby.reset();
+    let currentServerTime = 0;
+    const lobby = createLobby({
+      getRoom: () => window.room,
+      getUid: () => 'sage',
+      ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} },
+      isRevealing: () => false,
+      now: () => currentServerTime
+    });
+    const lastSeen = Date.now() - OFFLINE_KICK_MS - 120000; // Device clock thinks Quinn has been offline well past the limit.
+    window.room = {
+      id: 'clock',
+      state: 'waiting',
+      users: {
+        sage: { real: 'Sage', clan: 'Sage' },
+        quinn: { real: 'Quinn', clan: 'Quinn' }
+      },
+      presence: {
+        sage: { online: true },
+        quinn: { online: false, lastSeen }
+      }
+    };
+
+    // Server clock is only 2 minutes past lastSeen: remove button must stay hidden despite fast device clock.
+    currentServerTime = lastSeen + 2 * 60000;
+    lobby.render();
+    const fastDevice = {
+      seatRemoveHidden: lobby.getSeats().get('quinn').x.hidden,
+      rowRemoveHidden: lobby.getRows().get('quinn').x.hidden,
+      status: lobby.getRows().get('quinn').el.querySelector('.row-status').textContent
+    };
+
+    // Server clock is past OFFLINE_KICK_MS while device clock is behind lastSeen: remove button must show.
+    const futureLastSeen = Date.now() + 600000;
+    window.room.presence.quinn = { online: false, lastSeen: futureLastSeen };
+    currentServerTime = futureLastSeen + OFFLINE_KICK_MS + 60000;
+    lobby.render();
+    const slowDevice = {
+      seatRemoveHidden: lobby.getSeats().get('quinn').x.hidden,
+      rowRemoveHidden: lobby.getRows().get('quinn').x.hidden,
+      status: lobby.getRows().get('quinn').el.querySelector('.row-status').textContent
+    };
+
+    return { fastDevice, slowDevice, expectedSlowMinutes: Math.floor((OFFLINE_KICK_MS + 60000) / 60000) };
+  });
+
+  assert.deepEqual(result.fastDevice, {
+    seatRemoveHidden: true,
+    rowRemoveHidden: true,
+    status: 'Offline · 2m ago'
+  });
+  assert.deepEqual(result.slowDevice, {
+    seatRemoveHidden: false,
+    rowRemoveHidden: false,
+    status: `Offline · ${result.expectedSlowMinutes}m ago`
+  });
+});
