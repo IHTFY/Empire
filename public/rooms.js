@@ -2,6 +2,7 @@ import { readStored, writeStored, removeStored } from './storage.js';
 import { $ } from './dom.js';
 import { closeSheet } from './sheets.js';
 import { summarizePresence } from './presence.js';
+import { MAX_PLAYERS, ROOM_FULL } from './config.js';
 import { createRoomPresence } from './room-presence.js';
 import { capturePlan, clearStaleCaptures, releasePlan, writeLeave, writeRemoval } from './captures.js';
 
@@ -164,9 +165,11 @@ export function createRooms({
         if (!first && joined.length > 0) audio.chime();
         first = false;
 
-        // Removed by someone else (for example after being offline too long).
+        // Removed by someone else (for example after being offline too long), or by the server
+        // because someone else took the last seat at the same moment.
         if (hadMe && !users[getUid()] && state !== 'resetting' && state !== 'deleting') {
-          toast('You were removed from the lobby. Enter your names to rejoin.');
+          const full = Object.keys(users).length >= MAX_PLAYERS;
+          toast(full ? ROOM_FULL : 'You were removed from the lobby. Enter your names to rejoin.');
           openSetup();
         }
       });

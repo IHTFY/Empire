@@ -786,3 +786,15 @@ test('a claim or capture still clears a record the room has not replaced', async
   await rooms.capturePlayer('me', 'kim');
   assert.deepEqual(data.games.A.captures, { me: { leader: 'kim', via: 'me' } });
 });
+
+for (const [others, message] of [[30, 'This room is full. It holds 30 players, bots included.'],
+  [29, 'You were removed from the lobby. Enter your names to rejoin.']]) {
+  test(`a player removed from a room with ${others} others goes to name entry and is told why`, async () => {
+    const { rooms, view, data, deliver } = await roomHarness();
+    await rooms.enter('B');
+    data.games.B.users = Object.fromEntries(Array.from({ length: others }, (_, i) => [`player${i}`, player(`Player ${i}`)]));
+    deliver('B');
+    assert.equal(view().screen, 'setup');
+    assert.deepEqual(view().events.filter(([name]) => name === 'toast'), [['toast', message]]);
+  });
+}

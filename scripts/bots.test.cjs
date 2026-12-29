@@ -2,14 +2,14 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 // Mounts the real controller against a fake button, room, fetch and database.
-async function mount({ room, lists = () => Promise.resolve({ ok: true, text: async () => 'one\ntwo\n' }) }) {
+async function mount({ room, save = async () => {}, lists = () => Promise.resolve({ ok: true, text: async () => 'one\ntwo\n' }) }) {
   let click;
   global.document = { getElementById: () => ({ addEventListener: (type, handler) => { click = handler; } }) };
   const fetches = [];
   global.fetch = url => { fetches.push(url); return lists(url); };
   const writes = [];
   const toasts = [];
-  const db = { ref: path => ({ push: () => ({ key: 'bot1' }), update: async value => { writes.push([path, value]); } }) };
+  const db = { ref: path => ({ push: () => ({ key: 'bot1' }), update: async value => { writes.push([path, value]); await save(); } }) };
   const { createBots } = await import('../public/bots.js?' + Math.random());
   createBots({ db, getRoom: () => room, getUid: () => 'me', toast: message => toasts.push(message) });
   return { click: () => click(), writes, toasts, fetches };
@@ -63,4 +63,17 @@ test('a failed list load shows feedback and can be retried', async () => {
   ok = true;
   await t.click();
   assert.equal(t.writes.length, 1);
+});
+
+test('a bot refused because the last seat went to someone else says the room is full', async () => {
+  const room = open();
+  const refuse = joining => async () => { Object.assign(room.users, joining); throw new Error('PERMISSION_DENIED'); };
+  const seats = Object.fromEntries(Array.from({ length: 29 }, (_, i) => [`player${i}`, {}]));
+  const full = await mount({ room, save: refuse(seats) });
+  await full.click();
+  assert.equal(full.writes.length, 1);
+  assert.deepEqual(full.toasts, ['This room is full. It holds 30 players, bots included.']);
+  const other = await mount({ room: open(), save: refuse({}) });
+  await other.click();
+  assert.deepEqual(other.toasts, ['Could not add the bot. Try again.']);
 });

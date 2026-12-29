@@ -94,6 +94,20 @@ test('a room with fewer than two secrets remains open when Start is rejected', a
   assert.equal(h.data.games.room.locked, undefined);
 });
 
+test('a room with more than thirty in it cannot start until some leave', async () => {
+  const users = Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`player${i}`, { real: `Player ${i}` }]));
+  // The last one has no secret name, as when a script adds bots without one.
+  const secrets = Object.fromEntries(Object.keys(users).slice(0, 30).map(id => [id, 'otter']));
+  const h = harness({ games: { room: { state: 'waiting', users, secrets } } }, { recording: async () => null });
+  const begin = () => h.exports.flashNames({ text: 'room' }, { auth: { uid: 'player0' } });
+  await assert.rejects(begin(), { code: 'failed-precondition', message: /Only 30 can play/ });
+  assert.equal(h.data.games.room.state, 'waiting');
+  assert.equal(h.data.games.room.locked, undefined);
+  await h.ref('games/room').update({ 'users/player30': null });
+  await begin();
+  assert.equal(h.data.games.room.names.length, 30);
+});
+
 test('a bot announcement delayed by recording cannot resurrect reset data', async () => {
   let release, reached;
   const began = new Promise(resolve => { reached = resolve; });
