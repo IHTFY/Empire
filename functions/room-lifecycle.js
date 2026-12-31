@@ -21,12 +21,25 @@ const count = entries => Object.keys(entries || {}).length;
 // Whether clearing this room in one write would start too many.
 const oversized = game => count(game.users) + 2 * count(game.secrets) > 3 * REMOVE_AT_ONCE;
 
+// A crowd writing at once can make a transaction run out of retries, so it gets more runs, waiting
+// longer before each (15.5 s in all).
+const RETRY_MS = [500, 1000, 2000, 4000, 8000];
+async function transact(ref, change, tries = 0) {
+  try {
+    return await ref.transaction(change);
+  } catch (err) {
+    if (err.message !== 'maxretry' || tries === RETRY_MS.length) throw err;
+    await new Promise(resolve => setTimeout(resolve, RETRY_MS[tries]));
+    return transact(ref, change, tries + 1);
+  }
+}
+
 // Clears players and secrets, one batch of each per write, until the room is small enough to clear
 // in one. Every write checks the state again, so a repeated or delayed trigger never touches the
 // round that opened after the reset.
 async function clearCrowd(room) {
   let crowded = false;
-  await room.transaction(game => {
+  await transact(room, game => {
     crowded = false;
     // Ask the server to retry an empty local cache before checking the room.
     if (game === null) return null;
@@ -56,7 +69,7 @@ async function roomState(change, context) {
     // here, and ignore a delayed trigger if the room has already moved on.
     const room = db.ref(`games/${context.params.gameId}`);
     await clearCrowd(room);
-    await room.transaction(game => {
+    await transact(room, game => {
       // Ask the server to retry an empty local cache before checking the room state.
       if (game === null) return null;
       if (!game || game.state !== 'resetting') return undefined;
@@ -187,28 +200,20 @@ async function removeLate(roster, late, over) {
 }
 
 // Returns the players it removed: none once the room was reset after the write that added them,
-// since anyone in it now has joined again. A crowd joining at once can make the transaction run
-// out of retries, so it gets more runs, waiting longer before each (15.5 s in all).
-const RETRY_MS = [500, 1000, 2000, 4000, 8000];
-async function removeBatch({ room, writtenAt }, batch, over, tries = 0) {
+// since anyone in it now has joined again.
+async function removeBatch({ room, writtenAt }, batch, over) {
   let removed = [];
   if ((await room.child('activeAt').once('value')).val() > writtenAt) return removed;
-  try {
-    await room.child('users').transaction(users => {
-      removed = [];
-      // Ask the server to retry an empty local cache before counting the players.
-      if (users === null) return null;
-      const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS);
-      removed = batch.filter(id => users[id]).slice(0, Math.max(0, extra));
-      if (removed.length === 0) return undefined;
-      removed.forEach(id => { delete users[id]; });
-      return users;
-    });
-  } catch (err) {
-    if (err.message !== 'maxretry' || tries === RETRY_MS.length) throw err;
-    await new Promise(resolve => setTimeout(resolve, RETRY_MS[tries]));
-    return removeBatch({ room, writtenAt }, batch, over, tries + 1);
-  }
+  await transact(room.child('users'), users => {
+    removed = [];
+    // Ask the server to retry an empty local cache before counting the players.
+    if (users === null) return null;
+    const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS);
+    removed = batch.filter(id => users[id]).slice(0, Math.max(0, extra));
+    if (removed.length === 0) return undefined;
+    removed.forEach(id => { delete users[id]; });
+    return users;
+  });
   return removed;
 }
 

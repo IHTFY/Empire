@@ -50,13 +50,17 @@ async function spend(counter, limit, chars) {
   return result.committed;
 }
 
-// Charge every counter, or none: a refusal gives back what the counters before it took.
+// Charge every counter, or none: a refusal or an error gives back what the counters before it took.
 async function spendAll([first, ...rest], chars) {
   if (!first) return true;
   if (!await spend(...first, chars)) return false;
-  if (await spendAll(rest, chars)) return true;
-  await db.ref(first[0]).transaction(used => (used > chars ? used - chars : null));
-  return false;
+  let charged = false;
+  try {
+    charged = await spendAll(rest, chars);
+  } finally {
+    if (!charged) await db.ref(first[0]).transaction(used => (used > chars ? used - chars : null));
+  }
+  return charged;
 }
 
 // The counters a recording is charged to, each with its limit. `uid` is the player who set the

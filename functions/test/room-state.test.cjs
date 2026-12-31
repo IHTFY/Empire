@@ -544,6 +544,21 @@ test('a room with hundreds of bots or leftover secrets can be reset and ended', 
   assert.equal(ended.data.roomNames.room.ABCDEF, undefined);
 });
 
+test('a reset still finishes when writes in the room use up the retries', async () => {
+  await Promise.all([crowdedRoom({ state: 'resetting' }), seated(roster(2), { state: 'resetting' })].map(async room => {
+    const store = harness({ games: { room } });
+    // Every second write gives up, so the first batch lands and the next step is refused.
+    let writes = 0;
+    const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)),
+      transaction: update => writes++ % 2 ? Promise.reject(new Error('maxretry')) : ref.transaction(update) });
+    const wait = resolve => { setImmediate(resolve); };
+    const h = harness({}, {}, { database: { ref: target => wrap(store.ref(target)) }, setTimeout: wait });
+    await change(h, 'resetting');
+    assert.deepEqual([store.data.games.room.state, store.data.games.room.users], ['waiting', undefined]);
+    assert.ok(writes > 2);
+  }));
+});
+
 test('a crowded room that has moved on is not cleared by a delayed reset', async () => {
   const h = limited({ games: { room: crowdedRoom() } });
   const before = structuredClone(h.data);

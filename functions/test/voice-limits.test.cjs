@@ -147,6 +147,15 @@ test('two recordings at once with room for one charge only the one that is made'
   assert.equal(v.data.meta.tts[MONTH], 500 + 24);
 });
 
+test('an allowance that cannot be charged gives the others back', async () => {
+  const v = voice({ meta: { spent: { [DAY]: { players: { alice: 100 } } } } });
+  const database = { ref: target => target === `meta/tts/${MONTH}`
+    ? { ...v.ref(target), transaction: () => Promise.reject(new Error('maxretry')) } : v.ref(target) };
+  const failing = harness({}, {}, { database, Date: clock(`${DAY}T18:00:00Z`).Clock });
+  await assert.rejects(failing.voice.recording('otter', { uid: 'alice', gameId: 'room' }), /maxretry/);
+  assert.deepEqual(v.data.meta.spent[DAY], { players: { alice: 100 }, rooms: {} });
+});
+
 test('players past their limit neither wait nor hold up someone who is not', async () => {
   const v = voice({ meta: { spent: { [DAY]: { players: { mallory: PLAYER_CHARS } } } } });
   const refused = Array.from({ length: 80 }, () => v.save('otter'));
