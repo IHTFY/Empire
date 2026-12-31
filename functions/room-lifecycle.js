@@ -145,14 +145,14 @@ async function roomEmptied(snapshot, context) {
   const values = await Promise.all(keys.map(key => room.child(key).once('value')));
   const known = Object.fromEntries(keys.map((key, i) => [key, values[i].val()]));
   if (!isClosed(known) || (hasPlayers(known.users) && !cleanDepartures(known))) return null;
-  await room.transaction(game => {
+  await retried(() => room.transaction(game => {
     // Ask the server to retry an empty local cache before checking the room.
     if (game === null) return null;
     if (!game || !isClosed(game) || game.state === 'resetting' || game.state === 'deleting') return undefined;
     if (hasPlayers(game.users)) return cleanDepartures(game) ? game : undefined;
     // roomState finishes the reset of a room too big to clear in this write.
     return oversized(game) ? { ...game, state: 'resetting' } : openNextRound(game);
-  });
+  }));
   return null;
 }
 
@@ -338,7 +338,7 @@ async function deleteRoom(id, qualifies) {
   const room = db.ref(`games/${id}`);
   let deleted = null;
   let crowded = false;
-  await room.transaction(game => {
+  await retried(() => room.transaction(game => {
     deleted = null;
     crowded = false;
     // An empty local cache is retried against the server; a missing room needs no change.
@@ -349,7 +349,7 @@ async function deleteRoom(id, qualifies) {
     if (crowded) return { ...game, state: 'deleting' };
     deleted = game;
     return null;
-  });
+  }));
   if (crowded) {
     await clearCrowd(room);
     await deleteRoom(id, game => game.state === 'deleting');

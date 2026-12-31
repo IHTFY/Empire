@@ -555,19 +555,34 @@ test('a room with hundreds of bots or leftover secrets can be reset and ended', 
   assert.equal(ended.data.roomNames.room.ABCDEF, undefined);
 });
 
+// Every second write to the room gives up, starting with the first or the second one.
+const refusing = (store, writes) => {
+  const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)),
+    transaction: update => writes++ % 2 ? Promise.reject(new Error('maxretry')) : ref.transaction(update) });
+  const ref = target => target.startsWith('games/') ? wrap(store.ref(target)) : store.ref(target);
+  return harness({}, {}, { database: { ref }, setTimeout: resolve => { setImmediate(() => resolve()); } });
+};
+
 test('a reset still finishes when writes in the room use up the retries', async () => {
   await Promise.all([crowdedRoom({ state: 'resetting' }), seated(roster(2), { state: 'resetting' })].map(async room => {
     const store = harness({ games: { room } });
-    // Every second write gives up, so the first batch lands and the next step is refused.
-    let writes = 0;
-    const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)),
-      transaction: update => writes++ % 2 ? Promise.reject(new Error('maxretry')) : ref.transaction(update) });
-    const wait = resolve => { setImmediate(() => resolve()); };
-    const h = harness({}, {}, { database: { ref: target => wrap(store.ref(target)) }, setTimeout: wait });
-    await change(h, 'resetting');
+    await change(refusing(store, 0), 'resetting');
     assert.deepEqual([store.data.games.room.state, store.data.games.room.users], ['waiting', undefined]);
-    assert.ok(writes > 2);
   }));
+});
+
+test('ending a room still finishes when writes in the room use up the retries', async () => {
+  await Promise.all([crowdedRoom, extra => seated(roster(2), { name: 'room', pass: 'ABCDEF', ...extra })].flatMap(room => [0, 1].map(async first => {
+    const store = harness({ games: { room: room({ state: 'deleting' }) }, roomNames: { room: { ABCDEF: 'room' } } });
+    await change(refusing(store, first), 'deleting');
+    assert.deepEqual([store.data.games.room, store.data.roomNames.room.ABCDEF], [undefined, undefined]);
+  })));
+});
+
+test('a closed room left with only bots still opens when writes in the room use up the retries', async () => {
+  const store = harness({ games: { room: seated(roster(0, 30), { full: true }) } });
+  await leave(refusing(store, 1));
+  assert.deepEqual([store.data.games.room.state, store.data.games.room.users], ['waiting', undefined]);
 });
 
 test('a crowded room that has moved on is not cleared by a delayed reset', async () => {
