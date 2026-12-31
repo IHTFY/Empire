@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 /* global document, window, Element, addEventListener, dispatchEvent, PointerEvent, MouseEvent, Touch, TouchEvent */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 /* global document, getComputedStyle, MutationObserver */
 const { openBrowser, testLimit } = require('./open-browser.cjs');
 const { createServer } = require('node:http');

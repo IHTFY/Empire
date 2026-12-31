@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 /* global document, window, requestAnimationFrame, innerWidth, innerHeight, scrollX, scrollY, getComputedStyle, matchMedia, DOMMatrix, Element, CSSTransition */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

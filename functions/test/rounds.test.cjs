@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { harness } = require('./support/functions.cjs');

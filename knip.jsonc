@@ -1,0 +1,47 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // functions/package.json's `serve` script runs `pnpm --dir .. dev`.
+  "ignoreBinaries": ["dev"],
+  // Unused exports in server and room code left in place for now; tracked in #266.
+  // `functions/voice.js` also exports `recordSample` for unit test harness overrides.
+  "ignoreIssues": {
+    // The seating tests load this module by a computed URL that Knip can't follow.
+    "public/lobby/seating.js": ["exports"],
+    "public/reveal.js": ["exports"],
+    "public/rooms.js": ["exports"],
+    "functions/reveal.js": ["exports"],
+    "functions/room-lifecycle.js": ["exports"],
+    "functions/voice.js": ["exports"]
+  },
+  "workspaces": {
+    ".": {
+      "entry": [
+        "public/script.js",
+        "public/how-to.js",
+        "public/service-worker.js",
+        "public/firebase-emulators.js",
+        "scripts/crest-geometry.mjs"
+      ],
+      "project": [
+        "public/**/*.js",
+        "scripts/**/*.{mjs,cjs,js}"
+      ],
+      // Playwright tests serve `public/` at `/` and import modules by root-relative path.
+      "paths": {
+        "/*": ["./public/*"]
+      }
+    },
+    "functions": {
+      "entry": [
+        "test/*.test.cjs"
+      ],
+      "project": [
+        "**/*.{js,cjs}"
+      ],
+      // Runtime dependency required by Cloud Functions for Firebase.
+      "ignoreDependencies": [
+        "@google-cloud/functions-framework"
+      ]
+    }
+  }
+}

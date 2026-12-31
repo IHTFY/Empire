@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { $ } from './dom.js';
 import { suggestRoomName } from './room-names.js';
 

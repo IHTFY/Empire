@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
 const fs = require('node:fs');

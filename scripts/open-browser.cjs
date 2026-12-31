@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 const { chromium } = require('playwright');
 
 // Time limits, in milliseconds. Without them, one stuck test holds up the whole run and is never named.

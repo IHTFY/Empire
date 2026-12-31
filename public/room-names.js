@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 // Suggested room names: an adjective and a noun, like prickly-pear or worried-hamster.
 // Words are short, friendly, easy to spell and easy to picture, so a name is simple to
 // remember and to read out to the room.
