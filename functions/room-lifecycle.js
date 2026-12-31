@@ -24,13 +24,13 @@ const oversized = game => count(game.users) + 2 * count(game.secrets) > 3 * REMO
 // A crowd writing at once can make a transaction run out of retries, so it gets more runs, waiting
 // longer before each (15.5 s in all).
 const RETRY_MS = [500, 1000, 2000, 4000, 8000];
-async function transact(ref, change, tries = 0) {
+async function retried(run, tries = 0) {
   try {
-    return await ref.transaction(change);
+    return await run();
   } catch (err) {
     if (err.message !== 'maxretry' || tries === RETRY_MS.length) throw err;
     await new Promise(resolve => setTimeout(resolve, RETRY_MS[tries]));
-    return transact(ref, change, tries + 1);
+    return retried(run, tries + 1);
   }
 }
 
@@ -39,7 +39,7 @@ async function transact(ref, change, tries = 0) {
 // round that opened after the reset.
 async function clearCrowd(room) {
   let crowded = false;
-  await transact(room, game => {
+  await retried(() => room.transaction(game => {
     crowded = false;
     // Ask the server to retry an empty local cache before checking the room.
     if (game === null) return null;
@@ -48,7 +48,7 @@ async function clearCrowd(room) {
     const [users, secrets] = ['users', 'secrets'].map(key =>
       Object.fromEntries(Object.entries(game[key] || {}).slice(REMOVE_AT_ONCE)));
     return { ...game, users, secrets };
-  });
+  }));
   if (crowded) await clearCrowd(room);
 }
 
@@ -69,12 +69,12 @@ async function roomState(change, context) {
     // here, and ignore a delayed trigger if the room has already moved on.
     const room = db.ref(`games/${context.params.gameId}`);
     await clearCrowd(room);
-    await transact(room, game => {
+    await retried(() => room.transaction(game => {
       // Ask the server to retry an empty local cache before checking the room state.
       if (game === null) return null;
       if (!game || game.state !== 'resetting') return undefined;
       return openNextRound(game);
-    });
+    }));
   }
   if (after === 'deleting' && before !== 'deleting') {
     // A page that sees End removes the room and frees its name, but the last member may have
@@ -201,10 +201,10 @@ async function removeLate(roster, late, over) {
 
 // Returns the players it removed: none once the room was reset after the write that added them,
 // since anyone in it now has joined again.
-async function removeBatch({ room, writtenAt }, batch, over) {
+const removeBatch = ({ room, writtenAt }, batch, over) => retried(async () => {
   let removed = [];
   if ((await room.child('activeAt').once('value')).val() > writtenAt) return removed;
-  await transact(room.child('users'), users => {
+  await room.child('users').transaction(users => {
     removed = [];
     // Ask the server to retry an empty local cache before counting the players.
     if (users === null) return null;
@@ -215,7 +215,7 @@ async function removeBatch({ room, writtenAt }, batch, over) {
     return users;
   });
   return removed;
-}
+});
 
 // Someone can join or leave between reading the roster and writing the flag, so read both again
 // after each write until they agree. If they never do, leave the flag off: the next join runs this

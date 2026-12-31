@@ -444,6 +444,17 @@ test('a late player is still removed when a crowd of joins uses up the retries',
   }));
 });
 
+test('a reset while a late removal waits to try again keeps everyone in the next round', async () => {
+  const h = removing(roster(30), (remove, store) => {
+    if (store.data.games.room.activeAt) return remove();
+    // The room is reset, and as many join again, before the next try.
+    store.data.games.room = seated({ ...roster(30), lee: { real: 'Lee' } }, { activeAt: Date.now() + 1 });
+    return Promise.reject(new Error('maxretry'));
+  });
+  await joins(h, 'lee')[0]();
+  assert.equal(ids(h.data.games.room).length, 31);
+});
+
 test('one failed write leaves at most one batch of secrets from removed bots', async () => {
   const crowd = Object.assign({}, ...Array.from({ length: 1100 }, (_, i) => bot(i)));
   // Refuses the second write of one kind.
