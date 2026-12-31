@@ -15,22 +15,36 @@ async function mount({ uid = 'me', users = {}, startedAt = null } = {}) {
   const spoken = [];
   const audio = { speak: text => spoken.push(text), tick() {}, chime() {}, clearClips() {}, isVoiceEnabled: () => false };
   const writes = [];
+  const listeners = {};
+  const refreshes = [];
   const stored = { 'games/A/startedAt': startedAt, 'games/A/names': startedAt === null ? null : ['apple'] };
   const db = {
     ref: path => ({
-      on() {}, off() {},
+      on(event, listener) { listeners[path] = listener; }, off() {},
       once: async () => ({ val: () => stored[path] ?? null }),
       set: async value => { writes.push([path, value]); }
     })
   };
   const { createReveal } = await import('../public/reveal.js?' + Math.random());
-  const reveal = createReveal({ db, flashNames() {}, getRoom: () => room, getUid: () => uid, audio, ui: { toast() {}, rollNumber() {} }, refreshLobby() {} });
+  const reveal = createReveal({ db, flashNames() {}, getRoom: () => room, getUid: () => uid, audio, ui: { toast() {}, rollNumber() {} }, refreshLobby() { refreshes.push(reveal.serverNow() - Date.now()); } });
   const screen = id => global.document.getElementById(id);
   const snapshot = value => ({ val: () => value });
   const remove = (key, name) => reveal.observeEliminated(snapshot({ [key]: { name, at: Date.now() } }));
-  return { reveal, room, spoken, screen, remove, writes };
+  const setServerOffset = offset => listeners['.info/serverTimeOffset'](snapshot(offset));
+  return { reveal, room, spoken, screen, remove, writes, refreshes, setServerOffset };
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+
+test('the lobby redraws with the new server time as soon as the offset changes', async () => {
+  const t = await mount();
+  t.setServerOffset(0);
+  assert.equal(t.refreshes.length, 0);
+  t.setServerOffset(3600000);
+  assert.equal(t.refreshes.length, 1);
+  assert.ok(Math.abs(t.refreshes[0] - 3600000) < 1000);
+  t.setServerOffset(3600000);
+  assert.equal(t.refreshes.length, 1);
+});
 
 test('canceling hides an active bot announcement immediately and stops its timers', async () => {
   const t = await mount();

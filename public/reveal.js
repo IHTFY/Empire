@@ -92,7 +92,12 @@ export function createReveal({ db, flashNames, getRoom, getUid, audio, ui, refre
   // Everyone follows the server's clock: startedAt is a server timestamp, so a player who
   // reloads or arrives mid-reveal joins at the current name instead of getting a replay.
   let serverOffset = 0;
-  db.ref('.info/serverTimeOffset').on('value', snap => { serverOffset = snap.val() || 0; });
+  db.ref('.info/serverTimeOffset').on('value', snap => {
+    const offset = snap.val() || 0;
+    if (offset === serverOffset) return;
+    serverOffset = offset;
+    refreshLobby();
+  });
   const serverNow = () => Date.now() + serverOffset;
 
   function showStep(stage, timer, bar, step, into, names) {
