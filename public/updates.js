@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 // Open tabs and installed apps keep running their loaded bundle until the player reloads.
 export function initializeUpdates(currentVersion) {
   const notice = document.getElementById('updateToast');
@@ -54,6 +54,6 @@ export function initializeUpdates(currentVersion) {
   window.addEventListener('online', check);
   window.addEventListener('pageshow', check);
   document.addEventListener('visibilitychange', check);
-  setInterval(check, 60000);
+  setInterval(check, 600000);
   check();
 }

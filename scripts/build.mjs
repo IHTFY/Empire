@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';

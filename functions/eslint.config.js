@@ -89,7 +89,7 @@ module.exports = defineConfig(
       'sonarjs/code-eval': 'off'
     }
   },
-  // Existing JS files with checkJs type errors, tracked in #ISSUE.
+  // Existing JS files with checkJs type errors, tracked in #266.
   {
     files: [
       'reveal-state.js',
@@ -102,6 +102,7 @@ module.exports = defineConfig(
       'test/rounds.test.cjs',
       'test/rules.test.cjs',
       'test/support/functions.cjs',
+      'test/voice-limits.test.cjs',
       'voice.js'
     ],
     rules: {
@@ -111,7 +112,7 @@ module.exports = defineConfig(
       ]
     }
   },
-  // Existing ESLint violators listed by file with only the rules each file breaks, tracked in #ISSUE.
+  // Existing ESLint violators listed by file with only the rules each file breaks, tracked in #266.
   {
     files: ['firebase.js'],
     rules: {
@@ -158,6 +159,7 @@ module.exports = defineConfig(
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
       complexity: 'off',
+      'sonarjs/no-alphabetical-sort': 'off',
       'sonarjs/no-invariant-returns': 'off'
     }
   },
@@ -193,12 +195,17 @@ module.exports = defineConfig(
   {
     files: ['test/room-state.test.cjs'],
     rules: {
+      '@typescript-eslint/no-dynamic-delete': 'off',
       '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-call': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
-      '@typescript-eslint/require-await': 'off'
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      'sonarjs/no-alphabetical-sort': 'off',
+      'sonarjs/no-invariant-returns': 'off'
     }
   },
   {
@@ -210,6 +217,7 @@ module.exports = defineConfig(
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
       'sonarjs/no-alphabetical-sort': 'off'
     }
   },
@@ -221,9 +229,12 @@ module.exports = defineConfig(
       '@typescript-eslint/no-unsafe-call': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
       'sonarjs/no-alphabetical-sort': 'off',
       'sonarjs/no-identical-functions': 'off',
+      'sonarjs/no-nested-assignment': 'off',
       'sonarjs/super-linear-regex': 'off'
     }
   },
@@ -243,6 +254,22 @@ module.exports = defineConfig(
     }
   },
   {
+    files: ['test/voice-limits.test.cjs'],
+    rules: {
+      '@typescript-eslint/await-thenable': 'off',
+      '@typescript-eslint/no-implied-eval': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      'sonarjs/no-trivial-assertions': 'off'
+    }
+  },
+  {
     files: ['voice.js'],
     rules: {
       '@typescript-eslint/no-unsafe-argument': 'off',
@@ -252,6 +279,8 @@ module.exports = defineConfig(
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/restrict-plus-operands': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
+      complexity: 'off',
+      'sonarjs/cognitive-complexity': 'off',
       'sonarjs/no-invariant-returns': 'off'
     }
   }

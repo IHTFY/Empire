@@ -1,26 +1,47 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { $ } from '../dom.js';
 import { MAX_PLAYERS, OFFLINE_KICK_MS } from '../config.js';
 import { openSheet, closeSheet } from '../sheets.js';
 import { initialOf, botCrest, defaultCrest, parseCrest, crestString, crestSvg } from '../crest.js';
 import { createSeating } from './seating.js';
+import { labelHeight, buttonHitPads } from './clearance.js';
 import { tableAvatarSizes } from './crest-sizing.js';
 
+const SEAT_GLIDE_MS = 700;
+
 // Owns the stable roster order and player DOM elements. It renders snapshots and delegates database actions.
-export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, removeWatcher, capturePlayer, claimCapture, dropClaim, releasePlayer, onCapture }) {
+export function createLobby({ getRoom, getUid, ui, serverNow, isRevealing, removePlayer, removeWatcher, capturePlayer, claimCapture, dropClaim, releasePlayer, onCapture }) {
   const startButton = $('revealSecrets');
+  const tableCenter = $('tableCenter');
   const colors = ['#4F63D9', '#0E8A74', '#B5487A', '#C0662B', '#6D4FC2', '#2E7FB8', '#8A7A12', '#A8433F'];
   const { rollNumber, toast } = ui;
   const seating = createSeating();
+
+  // The flash class only drives one run of the animation, so clear it when the run ends.
+  // Switching views clears it too, since a hidden view's avatar gets no animationend.
+  const clearFlash = event => {
+    if (event.animationName === 'captured-in') event.target.classList.remove('captured-in');
+  };
+  $('seats').addEventListener('animationend', clearFlash);
+  $('nameList').addEventListener('animationend', clearFlash);
 
   let order = [];
   const attached = new Map(); // captured player -> leader already seated beside
   const seatEls = new Map();
   const rowEls = new Map();
+  const renderedPlayers = new Map();
 
   let seenCaptured = null;
+  let hitPadTimer = 0;
+  let pendingHitPads = null;
+
+  function cancelHitPadSync() {
+    if (hitPadTimer) { clearTimeout(hitPadTimer); hitPadTimer = 0; }
+    pendingHitPads = null;
+  }
 
   function resetLobby() {
+    cancelHitPadSync();
     order = [];
     seenCaptured = null;
     promptedClaims.clear();
@@ -30,6 +51,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     rowEls.forEach(({ el }) => el.remove());
     seatEls.clear();
     rowEls.clear();
+    renderedPlayers.clear();
   }
 
   function colorFor(key) {
@@ -39,7 +61,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
   }
 
   function minutesAgo(time) {
-    const minutes = Math.floor((Date.now() - time) / 60000);
+    const minutes = Math.floor((serverNow() - time) / 60000);
     return minutes < 1 ? 'just now' : `${minutes}m ago`;
   }
 
@@ -89,6 +111,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     const claim = !leader && room.locked ? claimOn(room, key) : null;
     if (claim) status = `Captured by ${room.users[claim.leader].real}?`;
     if (leader) status = `Captured by ${leaderUser.real}`;
+    const crest = leader ? crestFor(leader, leaderUser) : crestFor(key, user);
     return {
       key, bot, you, offline, away, leader,
       captured: Boolean(leader),
@@ -99,8 +122,9 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       name: user.real,
       status,
       color: bot ? '#2B3170' : offline ? '#3A3E63' : colorFor(key),
-      crest: leader ? crestFor(leader, leaderUser) : crestFor(key, user),
-      removable: !you && (bot || (offline && Date.now() - seen.lastSeen > OFFLINE_KICK_MS))
+      crest,
+      crestKey: crest ? crestString(crest) : '',
+      removable: !you && (bot || (offline && serverNow() - seen.lastSeen > OFFLINE_KICK_MS))
     };
   }
 
@@ -113,40 +137,66 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     return Math.round(base * (1 + growth * (1 - 1 / Math.sqrt(p.size || 1))));
   }
 
-  function paintAvatar(avatar, p, size) {
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function sizeAvatar(avatar, size) {
+    avatar.style.width = `${size}px`;
+    avatar.style.height = `${size}px`;
+    avatar.style.fontSize = `${Math.round(size * 0.46)}px`;
+  }
+
+  function paintAvatar(avatar, p, replayFlashes) {
     avatar.style.background = p.crest ? '' : p.color;
     avatar.classList.toggle('has-crest', Boolean(p.crest));
     const slot = avatar.querySelector('.crest-slot');
-    const drawn = p.crest ? [crestString(p.crest), p.name, p.you].join('|') : '';
+    const letter = initialOf(p.name);
+    const drawn = p.crest ? [p.crestKey, letter, p.you].join('|') : '';
     // A newly captured player takes on their leader's look with a flash.
     const empire = p.leader || '';
     if (avatar.dataset.empire !== undefined && avatar.dataset.empire !== empire && empire) {
-      avatar.classList.remove('captured-in');
-      void avatar.offsetWidth;
-      avatar.classList.add('captured-in');
+      if (avatar.classList.contains('captured-in')) {
+        avatar.classList.remove('captured-in');
+        replayFlashes.push(avatar);
+      } else {
+        avatar.classList.add('captured-in');
+      }
     }
-    avatar.dataset.empire = empire;
+    if (!empire) avatar.classList.remove('captured-in');
+    if (avatar.dataset.empire !== empire) avatar.dataset.empire = empire;
     const badge = avatar.querySelector('.empire-badge');
     badge.hidden = !p.size;
-    badge.textContent = p.size || '';
+    setText(badge, p.size ? String(p.size) : '');
     badge.title = p.size ? `Empire of ${p.size}` : '';
     if (slot.dataset.drawn !== drawn) {
       slot.dataset.drawn = drawn;
-      slot.innerHTML = p.crest ? crestSvg(p.crest, { letter: initialOf(p.name), ring: p.you }) : '';
-    }
-    if (size) {
-      avatar.style.width = `${size}px`;
-      avatar.style.height = `${size}px`;
-      avatar.style.fontSize = `${Math.round(size * 0.46)}px`;
+      slot.innerHTML = p.crest ? crestSvg(p.crest, { letter, ring: p.you }) : '';
     }
     avatar.classList.toggle('is-bot', p.bot);
     avatar.classList.toggle('is-offline', p.offline);
     avatar.classList.toggle('is-you', p.you);
-    avatar.querySelector('.initial').textContent = p.bot ? '' : [...p.name][0].toUpperCase();
+    setText(avatar.querySelector('.initial'), p.bot ? '' : [...p.name][0].toUpperCase());
     avatar.querySelector('.bot-icon').style.display = p.bot ? '' : 'none';
     const dot = avatar.querySelector('.dot');
     dot.hidden = p.bot;
-    dot.className = `dot${p.away ? ' away' : p.offline ? ' offline' : ''}`;
+    dot.classList.toggle('away', Boolean(p.away));
+    dot.classList.toggle('offline', Boolean(p.offline));
+  }
+
+  // While seats glide across each other, a pointer tap at a crossing pixel could be meant for the
+  // button underneath; ignore the ambiguous tap so a remove or capture never fires on the wrong
+  // player. Keyboard activations (detail === 0) and list-view buttons are unaffected.
+  function isAmbiguousSeatTap(btn, event) {
+    if (!event || event.detail === 0 || !btn.closest('#seats')) return false;
+    const { clientX: x, clientY: y } = event;
+    for (const other of document.querySelectorAll('#seats .seat:not(.gone) .seat-x:not([hidden]), #seats .seat:not(.gone) .seat-cap:not([hidden])')) {
+      if (other === btn) continue;
+      const r = other.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+    return false;
   }
 
   function makeRemoveButton(cls) {
@@ -154,8 +204,8 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     btn.type = 'button';
     btn.className = cls;
     btn.innerHTML = '<svg class="icon"><use href="#i-x" /></svg>';
-    btn.addEventListener('click', () => {
-      if (btn.disabled) return;
+    btn.addEventListener('click', event => {
+      if (btn.disabled || isAmbiguousSeatTap(btn, event)) return;
       const key = btn.dataset.key;
       const room = getRoom();
       // Once the round has started, removing a bot reveals its secret name, so ask first.
@@ -177,7 +227,8 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     btn.type = 'button';
     btn.className = cls;
     btn.innerHTML = '<svg class="icon"><use href="#i-flag" /></svg>';
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', event => {
+      if (isAmbiguousSeatTap(btn, event)) return;
       const key = btn.dataset.key;
       if (btn.dataset.mode === 'undo') { openRelease(key); return; }
       const room = getRoom();
@@ -318,6 +369,10 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
     const empires = empiresOf(room);
     const players = order.map(key => playerInfo(key, room.users[key], empires));
+    const changedPlayers = new Set(players.filter(player => {
+      const previous = renderedPlayers.get(player.key);
+      return !previous || Object.keys(player).some(field => field !== 'crest' && player[field] !== previous[field]);
+    }));
     announceCaptures(room);
     promptClaims(room);
     const count = players.length;
@@ -359,15 +414,15 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     $('generateName').classList.toggle('is-disabled', room.locked);
     $('generateName').title = room.locked ? 'Names are set for this round' : '';
     const preparing = room.state === 'shuffling';
-    $('revealLabel').textContent = preparing ? 'Getting voices ready' : 'Reveal the names';
+    setText($('revealLabel'), preparing ? 'Getting voices ready' : 'Reveal the names');
     if (preparing) startButton.querySelector('.spinner').hidden = false;
     $('revealIcon').setAttribute('href', room.locked ? '#i-refresh' : '#i-play');
     startButton.classList.toggle('btn-quiet', room.locked);
 
     rollNumber($('playerCount'), count);
-    $('tableCenter').querySelector('.tc-unit').textContent = count === 1 ? 'player' : 'players';
-    $('waitingText').textContent = waitingText;
-    $('listSummary').textContent = `${count} player${count === 1 ? '' : 's'} · ${waitingText.toLowerCase()}`;
+    setText(tableCenter.querySelector('.tc-unit'), count === 1 ? 'player' : 'players');
+    setText($('waitingText'), waitingText);
+    setText($('listSummary'), `${count} player${count === 1 ? '' : 's'} · ${waitingText.toLowerCase()}`);
     startButton.classList.toggle('is-disabled', (!room.locked && count < 2) || isRevealing() || preparing);
     $('generateName').disabled = count >= MAX_PLAYERS;
 
@@ -377,8 +432,15 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     const population = player => player.bot ? 0 : empires.size[player.key];
     const listed = players.filter(p => !p.captured).sort((a, b) => population(b) - population(a) || rank(a.key) - rank(b.key))
       .flatMap(leader => [leader, ...players.filter(p => p.leader === leader.key).sort((a, b) => rank(a.key) - rank(b.key))]);
-    renderTable(players);
-    renderList(listed);
+    const replayFlashes = [];
+    renderTable(players, changedPlayers, replayFlashes);
+    renderList(listed, changedPlayers, replayFlashes);
+    if (replayFlashes.length) {
+      void $('lobbyScreen').offsetWidth;
+      replayFlashes.forEach(avatar => avatar.classList.add('captured-in'));
+    }
+    renderedPlayers.clear();
+    players.forEach(player => renderedPlayers.set(player.key, player));
   }
 
   function announceCaptures(room) {
@@ -444,7 +506,7 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
     apply(wait, chosen);
   }
 
-  function renderTable(players) {
+  function renderTable(players, changedPlayers, replayFlashes) {
     // A captured player takes a seat right beside their leader, once.
     players.forEach(p => {
       if (!p.leader) attached.delete(p.key);
@@ -474,12 +536,11 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       Object.assign(g.style, { left: `${cx - R}px`, top: `${cy - R}px`, width: `${2 * R}px`, height: `${2 * R}px`, opacity: String(1 - r * 0.25), transform: 'none' });
     });
 
-    const center = $('tableCenter');
-    Object.assign(center.style, { left: `${cx - L.disc}px`, top: `${cy - L.disc}px`, width: `${2 * L.disc}px`, height: `${2 * L.disc}px` });
-    center.querySelector('.tc-count').style.fontSize = `${L.num}px`;
-    center.querySelector('.tc-unit').style.fontSize = `${L.unit}px`;
-    lastCenter = [center, L];
-    fitCenter(center, L);
+    Object.assign(tableCenter.style, { left: `${cx - L.disc}px`, top: `${cy - L.disc}px`, width: `${2 * L.disc}px`, height: `${2 * L.disc}px` });
+    tableCenter.querySelector('.tc-count').style.fontSize = `${L.num}px`;
+    tableCenter.querySelector('.tc-unit').style.fontSize = `${L.unit}px`;
+    lastCenter = [tableCenter, L];
+    fitCenter(tableCenter, L);
 
     const container = $('seats');
     const live = new Set(players.map(p => p.key));
@@ -492,45 +553,111 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       setTimeout(() => { entry.el.remove(); if (seatEls.get(key) === entry) seatEls.delete(key); }, 420);
     });
 
-    const lh = Math.round(L.f * 1.3);
+    const lh = labelHeight(L);
+    const activeButtons = [];
+    let moved = false;
     players.forEach(p => {
       const S = sizes.get(p.key);
       let entry = seatEls.get(p.key);
       if (entry && entry.leaving) { entry.el.remove(); seatEls.delete(p.key); entry = null; }
+      const fresh = !entry;
       if (!entry) {
         const el = document.createElement('div');
         el.className = 'seat pop';
         el.innerHTML = `<div class="seat-inner">${avatarHtml()}<span class="seat-label"></span></div>`;
         const x = makeRemoveButton('seat-x');
         const cap = makeCaptureButton('seat-cap');
+        const avatar = el.querySelector('.avatar');
+        const label = el.querySelector('.seat-label');
         el.querySelector('.seat-inner').append(x, cap);
         container.appendChild(el);
         setTimeout(() => el.classList.remove('pop'), 600);
-        entry = { el, avatar: el.querySelector('.avatar'), label: el.querySelector('.seat-label'), x, cap };
+        entry = { el, avatar, label, x, cap };
         seatEls.set(p.key, entry);
       }
-      const { a, R } = seats.get(p.key);
-      const upper = Math.cos((a * Math.PI) / 180) > 0.05;
-      entry.el.style.top = `${cy - S / 2}px`;
-      entry.el.style.height = `${S}px`;
-      entry.el.style.transform = `rotate(${a.toFixed(2)}deg) translateY(${-R}px) rotate(${(-a).toFixed(2)}deg)`;
-      entry.el.classList.toggle('dim', p.away || p.offline);
-      entry.el.classList.toggle('captured', p.captured);
-      paintAvatar(entry.avatar, p, S);
-      // Names sit on the outer side of each seat so they never cover the center.
-      Object.assign(entry.label.style, {
-        left: `${36 - L.lw / 2}px`, width: `${L.lw}px`, top: `${upper ? -(lh + 3) : S + 3}px`,
-        lineHeight: `${lh}px`, fontSize: `${L.f}px`
-      });
-      entry.label.textContent = p.name;
-      entry.label.classList.toggle('you', p.you);
-      entry.x.hidden = !p.removable;
-      entry.x.dataset.key = p.key;
-      entry.x.setAttribute('aria-label', `Remove ${p.name}`);
-      entry.x.style.left = `${36 + S / 2 - 12}px`;
-      setCaptureButton(entry.cap, p);
-      entry.cap.style.left = `${36 - S / 2 - 10}px`;
+      const { a, R, above } = seats.get(p.key);
+      const nextTop = `${cy - S / 2}px`;
+      const nextHeight = `${S}px`;
+      const nextTransform = `rotate(${a.toFixed(2)}deg) translateY(${-R}px) rotate(${(-a).toFixed(2)}deg)`;
+      const nextXLeft = `${36 + S / 2 - 12}px`;
+      const nextCapLeft = `${36 - S / 2 - 10}px`;
+      const geom = `${nextTransform}|${nextTop}|${nextHeight}|${nextXLeft}|${nextCapLeft}`;
+      if (entry.geom !== geom) {
+        if (!fresh) moved = true;
+        entry.geom = geom;
+        entry.el.style.top = nextTop;
+        entry.el.style.height = nextHeight;
+        entry.el.style.transform = nextTransform;
+        entry.x.style.left = nextXLeft;
+        entry.cap.style.left = nextCapLeft;
+      }
+      if (entry.size !== S) {
+        entry.size = S;
+        sizeAvatar(entry.avatar, S);
+      }
+      // Anchor the label edge nearest the crest so it tracks the crest height
+      // and its own line height as they animate. Switching anchors snaps the
+      // label to the other side because an inset cannot transition to or from auto.
+      if (entry.layout !== L || entry.above !== above) {
+        entry.layout = L;
+        entry.above = above;
+        Object.assign(entry.label.style, {
+          left: `${36 - L.lw / 2}px`, width: `${L.lw}px`,
+          top: above ? 'auto' : 'calc(100% + 3px)',
+          bottom: above ? 'calc(100% + 3px)' : 'auto',
+          lineHeight: `${lh}px`, fontSize: `${L.f}px`
+        });
+      }
+      if (fresh || changedPlayers.has(p)) {
+        entry.el.classList.toggle('dim', p.away || p.offline);
+        entry.el.classList.toggle('captured', p.captured);
+        paintAvatar(entry.avatar, p, replayFlashes);
+        setText(entry.label, p.name);
+        entry.label.classList.toggle('you', p.you);
+        entry.x.hidden = !p.removable;
+        entry.x.dataset.key = p.key;
+        entry.x.setAttribute('aria-label', `Remove ${p.name}`);
+        setCaptureButton(entry.cap, p);
+      }
+      const rad = (a * Math.PI) / 180;
+      const sx = cx + R * Math.sin(rad);
+      const sy = cy - R * Math.cos(rad);
+      if (!entry.x.hidden) activeButtons.push({ el: entry.x, left: sx + S / 2 - 12, top: sy - S / 2 - 6, right: sx + S / 2 + 10, bottom: sy - S / 2 + 16 });
+      if (!entry.cap.hidden) activeButtons.push({ el: entry.cap, left: sx - S / 2 - 10, top: sy - S / 2 - 6, right: sx - S / 2 + 12, bottom: sy - S / 2 + 16 });
     });
+    syncHitPads(activeButtons, moved);
+  }
+
+  function syncHitPads(activeButtons, moved) {
+    const apply = (buttons, pads) => buttons.forEach((btn, i) => btn.el.style.setProperty('--hit-pad', `${pads[i]}px`));
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      cancelHitPadSync();
+      if (activeButtons.length) apply(activeButtons, buttonHitPads(activeButtons));
+      return;
+    }
+    if (!moved && !hitPadTimer) {
+      if (activeButtons.length) apply(activeButtons, buttonHitPads(activeButtons));
+      return;
+    }
+    // Collapse expanded hit pads while seats glide so a moving button cannot intercept a neighbor's tap,
+    // then restore the latest settled pads once the 700 ms glide finishes without per-frame layout reads.
+    // Keep the timer armed even with 0 active buttons so buttons appearing mid-glide stay at 0px.
+    if (activeButtons.length) {
+      activeButtons.forEach(btn => btn.el.style.setProperty('--hit-pad', '0px'));
+      pendingHitPads = { buttons: activeButtons, pads: buttonHitPads(activeButtons) };
+    } else {
+      pendingHitPads = null;
+    }
+    if (moved) {
+      if (hitPadTimer) clearTimeout(hitPadTimer);
+      hitPadTimer = setTimeout(() => {
+        hitPadTimer = 0;
+        const latest = pendingHitPads;
+        pendingHitPads = null;
+        if (latest) apply(latest.buttons, latest.pads);
+      }, SEAT_GLIDE_MS + 50);
+    }
   }
 
   function setCaptureButton(btn, p) {
@@ -545,13 +672,15 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
 
   const rowGap = list => parseFloat(getComputedStyle(list).rowGap) || 0;
 
-  function renderList(players) {
+  function renderList(players, changedPlayers, replayFlashes) {
     const list = $('nameList');
     const live = new Set(players.map(p => p.key));
     // Remember where every row is, so rows that shift (when a player leaves or joins)
     // glide to their new place instead of jumping.
     const before = new Map();
-    rowEls.forEach(entry => { if (!entry.leaving) before.set(entry.el, entry.el.getBoundingClientRect().top); });
+    if (!$('listView').hidden && !$('lobbyScreen').hidden) {
+      rowEls.forEach(entry => { if (!entry.leaving) before.set(entry.el, entry.el.getBoundingClientRect().top); });
+    }
     rowEls.forEach((entry, key) => {
       if (live.has(key) || entry.leaving) return;
       entry.leaving = true;
@@ -572,10 +701,12 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
       setTimeout(close, 600);
       el.classList.add('gone');
     });
-    const liveRows = () => [...list.children].filter(row => !row.classList.contains('gone'));
-    players.forEach((p, i) => {
+    let nextRow = list.firstElementChild;
+    players.forEach(p => {
+      while (nextRow?.classList.contains('gone')) nextRow = nextRow.nextElementSibling;
       let entry = rowEls.get(p.key);
       if (entry && entry.leaving) { entry.el.remove(); rowEls.delete(p.key); entry = null; }
+      const fresh = !entry;
       if (!entry) {
         const el = document.createElement('li');
         el.className = 'row pop';
@@ -590,16 +721,18 @@ export function createLobby({ getRoom, getUid, ui, isRevealing, removePlayer, re
         entry = { el, avatar: el.querySelector('.avatar'), x, cap };
         rowEls.set(p.key, entry);
       }
-      const here = liveRows()[i];
-      if (here !== entry.el) list.insertBefore(entry.el, here || null);
+      if (nextRow === entry.el) nextRow = nextRow.nextElementSibling;
+      else list.insertBefore(entry.el, nextRow);
+      if (!fresh && !changedPlayers.has(p)) return;
       entry.el.classList.toggle('you', p.you);
       entry.el.classList.toggle('offline', p.offline);
       entry.el.classList.toggle('dim', p.away || p.offline);
       entry.el.classList.toggle('captured', p.captured);
-      paintAvatar(entry.avatar, p, avatarSize(p, 38, 0.25));
+      sizeAvatar(entry.avatar, avatarSize(p, 38, 0.25));
+      paintAvatar(entry.avatar, p, replayFlashes);
       setCaptureButton(entry.cap, p);
-      entry.el.querySelector('.row-name').textContent = p.name;
-      entry.el.querySelector('.row-status').textContent = p.status;
+      setText(entry.el.querySelector('.row-name'), p.name);
+      setText(entry.el.querySelector('.row-status'), p.status);
       entry.x.hidden = !p.removable;
       entry.x.dataset.key = p.key;
       entry.x.setAttribute('aria-label', `Remove ${p.name}`);

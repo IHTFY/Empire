@@ -1,5 +1,5 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
-import { $ } from '../dom.js';
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
+import { $, dropCaptureFlashes } from '../dom.js';
 import { readStored, writeStored } from '../storage.js';
 
 // Owns view preference and transition animations; roster elements and seating stay with the lobby renderer.
@@ -50,7 +50,7 @@ export function createLobbyTransitions({ lobby }) {
       const avRect = entry.avatar.getBoundingClientRect();
       if (!avRect.width || (box && (avRect.bottom < box.top || avRect.top > box.bottom))) return;
       const name = v === 'table' ? entry.label : entry.el.querySelector('.row-name');
-      shot.set(key, { entry, avatar: entry.avatar, avRect, name, nameRect: textRect(name), xRect: entry.x.hidden ? null : entry.x.getBoundingClientRect(), dim: entry.el.classList.contains('dim') });
+      shot.set(key, { entry, avatar: entry.avatar, avRect, name, nameRect: textRect(name), xRect: entry.x.hidden ? null : entry.x.getBoundingClientRect(), capRect: entry.cap.hidden ? null : entry.cap.getBoundingClientRect(), dim: entry.el.classList.contains('dim') });
     });
     return shot;
   }
@@ -160,12 +160,14 @@ export function createLobbyTransitions({ lobby }) {
       name.style.width = `${b.nameRect.width}px`;
       attach(name, a.nameRect, b.nameRect, true);
 
-      const playerHidden = [b.avatar, b.name, b.entry.x];
-      if (b.xRect) {
-        const button = b.entry.x.cloneNode(true);
-        Object.assign(button.style, { width: `${b.xRect.width}px`, height: `${b.xRect.height}px`, zIndex: '2' });
-        attach(button, a.xRect || b.xRect, b.xRect);
-      }
+      const playerHidden = [b.avatar, b.name, b.entry.x, b.entry.cap];
+      // Remove and capture buttons travel with their avatar; the real ones stay hidden until it lands.
+      [['x', 'xRect'], ['cap', 'capRect']].forEach(([control, rectKey]) => {
+        if (!b[rectKey]) return;
+        const button = b.entry[control].cloneNode(true);
+        Object.assign(button.style, { width: `${b[rectKey].width}px`, height: `${b[rectKey].height}px`, zIndex: '2' });
+        attach(button, a[rectKey] || b[rectKey], b[rectKey]);
+      });
       playerHidden.forEach(el => { el.style.visibility = 'hidden'; hidden.push(el); });
       movement.onfinish = () => {
         playerHidden.forEach(el => { el.style.visibility = ''; });
@@ -198,6 +200,7 @@ export function createLobbyTransitions({ lobby }) {
   function setView(next) {
     if (morph) morph.finish();
     const from = view;
+    dropCaptureFlashes();
     const animate = next !== from && !reduceMotion.matches && !$('lobbyScreen').hidden;
     const before = animate ? snapshot(from) : null;
     const ghost = animate && from === 'table' ? tableGhost() : null;

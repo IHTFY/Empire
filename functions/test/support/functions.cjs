@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -47,7 +47,7 @@ function harness(initial = {}, overrides = {}, globals = {}) {
       ...globals,
       require: name => {
         if (name === 'firebase-functions/v1') return functions;
-        if (name === 'firebase-admin/app') return { initializeApp: () => ({}), applicationDefault: () => ({}) };
+        if (name === 'firebase-admin/app') return { initializeApp: () => ({}), applicationDefault: () => ({ getAccessToken: async () => ({ access_token: 'test' }) }) };
         if (name === 'firebase-admin/database') return { getDatabase: () => globals.database || { ref }, ServerValue: { TIMESTAMP: Date.now() } };
         if (name.startsWith('.')) return loadModule(path.resolve(path.dirname(filename), name + '.js'));
         return require(name);

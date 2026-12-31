@@ -1,5 +1,5 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
-import { $ } from './dom.js';
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
+import { $, dropCaptureFlashes } from './dom.js';
 
 // Owns screen visibility and small display helpers; screen controllers are supplied by the entry point.
 export function createUI({ resetHomeForm, fitTable, refreshLobby, openHome, closeHome }) {
@@ -11,6 +11,8 @@ export function createUI({ resetHomeForm, fitTable, refreshLobby, openHome, clos
       resetHomeForm();
       homeFormStale = false;
     }
+    // The lobby repaints while another screen is up.
+    if (name === 'lobby' && screens.lobby.hidden) dropCaptureFlashes();
     Object.entries(screens).forEach(([key, el]) => { el.hidden = key !== name; });
     window.scrollTo(0, 0);
     requestAnimationFrame(fitMarquees);

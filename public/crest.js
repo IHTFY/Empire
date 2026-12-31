@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { EMBLEM_ART } from './crest-emblems.js';
 import { SHAPE_GEOMETRY } from './crest-geometry.js';
 

@@ -16,6 +16,7 @@ by empire size (captured rows dimmed), empire size shown.
 Followers of a captured leader are rewritten to the new leader with that `via`, keeping their old via in `back`; undo returns them to the released player.
 Client ignores entries whose player/leader is gone.
 Pending claims: `games/$id/claims/$uid = { leader, by }`. Rules only let a free player's capture record be created by that player or one of their followers; the confirmer writes the capture and clears the claim together. Anyone in the room can clear a claim.
+An existing record may only change when the captured player moves themselves, when their free leader is captured in the same update, when an undo returns them to the released player, or when a departed player drops out of the history. The rules compare `via` and `back` with the old record, so no single update can rewrite the undo history either. They check each update, not a series: anyone can undo a capture and any follower can confirm for their leader, so a player can still undo someone, join their empire, and then confirm their capture, as separate steps the whole room sees.
 
 ## Status
 - [x] database.rules.json `captures` + room-lifecycle reset list

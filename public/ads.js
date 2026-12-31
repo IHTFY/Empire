@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 // The ad on the home screen comes from the shared IHTFY loader, which ihtfy.com serves
 // for all the games (its source is in the IHTFY/com.ihtfy repo). Nothing ad-related loads
 // until a player has finished a round and is back home: the loader arrives then, and

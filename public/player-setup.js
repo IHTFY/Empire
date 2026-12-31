@@ -1,7 +1,8 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { readStored, writeStored } from './storage.js';
 import { $ } from './dom.js';
 import { closeSheet } from './sheets.js';
+import { MAX_PLAYERS, ROOM_FULL } from './config.js';
 
 // Owns name inputs, validation, and submission. Room state is read at the moment of each action.
 export function createPlayerSetup({ db, getRoom, getUid, ui, crestPicker, savePresenceName }) {
@@ -71,6 +72,12 @@ export function createPlayerSetup({ db, getRoom, getUid, ui, crestPicker, savePr
     show('setup');
   }
 
+  // Every seat is taken and none of them is this player's.
+  function noSeatLeft() {
+    const { users } = getRoom();
+    return !users[getUid()] && Object.keys(users).length >= MAX_PLAYERS;
+  }
+
   realName.addEventListener('input', () => {
     realName.classList.remove('invalid');
     realNameHelper.textContent = '';
@@ -119,6 +126,10 @@ export function createPlayerSetup({ db, getRoom, getUid, ui, crestPicker, savePr
       toast('Names are locked until the next round.');
       return;
     }
+    if (noSeatLeft()) {
+      toast(ROOM_FULL);
+      return;
+    }
     // A submission racing Start either commits before the roster freezes or is rejected.
     try {
       await db.ref(`games/${code}`).update({
@@ -127,7 +138,7 @@ export function createPlayerSetup({ db, getRoom, getUid, ui, crestPicker, savePr
         [`secrets/${getUid()}`]: userFakeName
       });
     } catch (err) {
-      toast('Could not save your names. The round may have started; try again next round.');
+      toast(noSeatLeft() ? ROOM_FULL : 'Could not save your names. Try again.');
       return;
     }
     if (getRoom().id !== code) return;

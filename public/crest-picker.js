@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { $ } from './dom.js';
 import { openSheet } from './sheets.js';
 import { readStored, writeStored } from './storage.js';

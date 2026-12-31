@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { $ } from './dom.js';
 
 // Sheets slide back down (or fade out on wide screens) before they close. The `close`

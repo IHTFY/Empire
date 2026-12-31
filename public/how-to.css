@@ -47,10 +47,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stack-sm { display: flex; flex-direction: column; gap: 8px; }
 .card { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 28px; background: rgba(29,33,80,.72); border: 1px solid rgba(244,241,232,.10); box-shadow: 0 30px 60px rgba(0,0,0,.35); }
 .mode-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
-.mode-switch::before { content: ''; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 2px 8px rgba(0,0,0,.3); transition: transform .35s var(--ease); }
-.card[data-mode="join"] .mode-switch::before { transform: translateX(100%); }
-.mode-switch span { position: relative; height: 40px; display: grid; place-items: center; font-size: 15px; font-weight: 700; color: var(--muted); transition: color .2s; }
-.card[data-mode="create"] .mode-switch span:first-child, .card[data-mode="join"] .mode-switch span:last-child { color: var(--ink); }
+.mode-choice { height: 40px; display: grid; place-items: center; font-size: 15px; font-weight: 700; color: var(--muted); }
+.mode-glow { position: absolute; inset: 4px 0; pointer-events: none; filter: drop-shadow(0 2px 4px rgba(0,0,0,.3)); }
+.mode-lit { --x: 0px; position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; padding: 0 4px; background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); color: var(--ink); font-size: 15px; font-weight: 700; clip-path: inset(0 calc(50% - var(--x)) 0 calc(4px + var(--x)) round 12px); transition: clip-path .35s var(--ease); }
+.mode-lit span { display: grid; place-items: center; }
+.card[data-mode="join"] .mode-lit { --x: calc(50% - 4px); }
 .field-row { display: flex; align-items: center; gap: 10px; }
 .reroll { width: 56px; height: 56px; border-radius: 16px; flex: none; color: var(--muted); transition: width .3s var(--ease), margin .3s var(--ease), opacity .2s; }
 .card[data-mode="join"] .reroll { width: 0; margin-left: -10px; opacity: 0; border-width: 0; overflow: hidden; }

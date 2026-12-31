@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 // Device storage that never throws. A browser can refuse localStorage outright (all site data
 // blocked, a sandboxed frame, a full quota), and no saved preference is worth a failed start.
 export function readStored(key) {

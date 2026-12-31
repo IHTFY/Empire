@@ -1,14 +1,15 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 const { db } = require('./firebase');
 const { VOICE, VOICE_DIR } = require('./voice');
 
 const IDLE_MS = 12 * 60 * 60 * 1000;
 const VOICE_KEEP_MS = 60 * 24 * 60 * 60 * 1000;
 const SWEEP_EVERY_MS = 30 * 60 * 1000;
+const MAX_PLAYERS = 30; // players and bots together; keep in sync with public/config.js
 // Everything that belongs to one round; a reset clears it and keeps the room's name and presence.
 // activeAt, the time of the last automatic reset, stays: it is the room's last sign of use
 // when its last player has left.
-const ROUND_KEYS = ['users', 'secrets', 'names', 'startedAt', 'revealEndsAt', 'roundId', 'revealId', 'nameOwners', 'replay', 'locked', 'voice', 'eliminated', 'captures', 'claims'];
+const ROUND_KEYS = ['users', 'full', 'secrets', 'names', 'startedAt', 'revealEndsAt', 'roundId', 'revealId', 'nameOwners', 'replay', 'locked', 'voice', 'eliminated', 'captures', 'claims'];
 
 function openNextRound(game) {
   for (const key of ROUND_KEYS) delete game[key];
@@ -110,6 +111,84 @@ async function roomEmptied(snapshot, context) {
   return null;
 }
 
+// The rules can't count players, so this does it after every change to the roster: `full` makes
+// the rules refuse new entries. Entries sent before the flag was set (two joins at the same moment,
+// or a script adding many bots at once) can still pass the limit. The write that took the room past
+// it is the late one, whatever order the triggers run in, so only what that write added is removed:
+// the newest bots first, then the player. That removal changes the roster, so this runs again after
+// it. No transaction on the room: anyone with the room code can write their own presence often
+// enough to make one run out of retries.
+async function roomSeats(change, context) {
+  const room = db.ref(`games/${context.params.gameId}`);
+  await markFull(room);
+  const before = change.before.val() || {};
+  const after = change.after.val() || {};
+  const over = Object.keys(after).length - MAX_PLAYERS;
+  const added = Object.keys(after).filter(id => !before[id]).sort().reverse();
+  if (over <= 0 || added.length === 0) return null;
+  const bots = added.filter(id => isBot(id, after[id]));
+  await removeLate(room, [...bots, ...added.filter(id => !bots.includes(id))], over);
+  return null;
+}
+
+// Firebase refuses a write that would start more than 1,000 function runs. Removing a seat starts
+// one (roomEmptied), and clearing a secret starts two (prepareVoice, revealRemoved).
+const REMOVE_AT_ONCE = 300;
+const batches = ids => Array.from({ length: Math.ceil(ids.length / REMOVE_AT_ONCE) },
+  (_, i) => ids.slice(i * REMOVE_AT_ONCE, (i + 1) * REMOVE_AT_ONCE));
+
+// Someone can leave and the round can start at any moment. Start refuses a room over the limit and
+// nobody joins after it, so removing only while the room is still over never touches a started
+// round. The reveal takes only the secrets of players in the room, so secrets can go later. Bots'
+// secrets are cleared whatever else fails, or a crowd of them would make the reset too big for
+// Firebase. A player's secret stays until the reset: nobody can read it, and clearing it could take
+// the new one of a player who has joined again.
+async function removeLate(room, late, over) {
+  const removed = [];
+  const removing = batches(late).reduce(async (previous, batch) => {
+    await previous;
+    if (removed.length < over) removed.push(...await removeBatch(room, batch, over - removed.length));
+  }, Promise.resolve());
+  const [seats] = await Promise.allSettled([removing]);
+  const secrets = await Promise.allSettled(batches(removed.filter(id => BOT_KEY.test(id)))
+    .map(bots => room.child('secrets').update(Object.fromEntries(bots.map(id => [id, null])))));
+  const failed = [seats, ...secrets].find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+// Returns the players it removed. A crowd joining at once can make the transaction run out of
+// retries, so it gets a few more runs.
+async function removeBatch(room, batch, over, tries = 5) {
+  let removed = [];
+  try {
+    await room.child('users').transaction(users => {
+      removed = [];
+      // Ask the server to retry an empty local cache before counting the players.
+      if (users === null) return null;
+      const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS);
+      removed = batch.filter(id => users[id]).slice(0, Math.max(0, extra));
+      if (removed.length === 0) return undefined;
+      removed.forEach(id => { delete users[id]; });
+      return users;
+    });
+  } catch (err) {
+    if (err.message !== 'maxretry' || tries === 0) throw err;
+    return removeBatch(room, batch, over, tries - 1);
+  }
+  return removed;
+}
+
+// Someone can join or leave between reading the roster and writing the flag, so read both again
+// after each write until they agree. If they never do, leave the flag off: the next join runs this
+// again, while a flag stuck on would keep players out of a room with free seats.
+async function markFull(room, tries = 10) {
+  const [users, full] = await Promise.all(['users', 'full'].map(key => room.child(key).once('value')));
+  const isFull = Object.keys(users.val() || {}).length >= MAX_PLAYERS;
+  if (isFull === (full.val() === true)) return;
+  await room.child('full').set(isFull && tries > 0 ? true : null);
+  if (tries > 0) await markFull(room, tries - 1);
+}
+
 // Creating a room is what normally triggers the sweep, so quiet spells would leave abandoned
 // rooms (and bot-only ones) around indefinitely. This runs it once a day regardless.
 async function dailySweep() {
@@ -126,9 +205,10 @@ async function sweepAbandonedRooms(skipId) {
   // Names are read before rooms: a room is created together with its name, so every name
   // read here has its room in the later read unless the room is really gone.
   const roomNames = (await db.ref('roomNames').once('value')).val() || {};
-  const [gamesSnap, seenSnap, voiceSnap, voiceNameSnap] = await Promise.all([
+  const [gamesSnap, seenSnap, voiceSnap, voiceNameSnap, spentSnap] = await Promise.all([
     db.ref('games').once('value'), db.ref('meta/seen').once('value'),
-    db.ref(`${VOICE_DIR}/used`).once('value'), db.ref('meta/voiceName').once('value')
+    db.ref(`${VOICE_DIR}/used`).once('value'), db.ref('meta/voiceName').once('value'),
+    db.ref('meta/spent').once('value')
   ]);
   const games = gamesSnap.val() || {};
   const seen = seenSnap.val() || {};
@@ -150,6 +230,12 @@ async function sweepAbandonedRooms(skipId) {
       updates[`${VOICE_DIR}/cache/${key}`] = null;
       updates[`${VOICE_DIR}/used/${key}`] = null;
     }
+  });
+
+  // What players and rooms spent on recordings is only needed for the current day.
+  const today = new Date(now).toISOString().slice(0, 10);
+  Object.keys(spentSnap.val() || {}).forEach(day => {
+    if (day < today) updates[`meta/spent/${day}`] = null;
   });
 
   const candidates = [];
@@ -224,4 +310,4 @@ async function deleteRoom(id, qualifies) {
   await db.ref(`meta/seen/${id}`).set(null);
 }
 
-module.exports = { roomEmptied, roomState, dailySweep, sweepAbandonedRooms };
+module.exports = { MAX_PLAYERS, roomEmptied, roomSeats, roomState, dailySweep, sweepAbandonedRooms };

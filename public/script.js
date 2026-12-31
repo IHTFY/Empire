@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { readStored } from './storage.js';
 import { $ } from './dom.js';
 import { createUI } from './ui.js';
@@ -104,6 +104,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setup = createPlayerSetup({ db, getRoom, getUid, ui, crestPicker, savePresenceName: rooms.savePresenceName });
   lobby = createLobby({
     getRoom, getUid, ui,
+    serverNow: () => reveal.serverNow(),
     isRevealing: () => reveal.isRevealing(),
     removePlayer: rooms.removePlayer,
     removeWatcher: rooms.removeWatcher,
@@ -114,8 +115,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     onCapture: capture => reveal.announceCapture(capture)
   });
   createLobbyTransitions({ lobby });
-  // Refresh offline durations and removal eligibility as time passes.
-  setInterval(lobby.render, 30000);
+  // Refresh offline durations and removal eligibility as time passes, while they can be seen.
+  const refreshVisibleLobby = () => { if (!document.hidden && !$('lobbyScreen').hidden) lobby.render(); };
+  setInterval(refreshVisibleLobby, 30000);
+  document.addEventListener('visibilitychange', refreshVisibleLobby);
   createBots({ db, getRoom, getUid, toast: ui.toast });
   reveal = createReveal({ db, flashNames, getRoom, getUid, audio, ui, refreshLobby: lobby.render });
 

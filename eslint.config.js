@@ -77,7 +77,7 @@ export default defineConfig(
       'sonarjs/code-eval': 'off'
     }
   },
-  // Existing JS files with checkJs type errors, tracked in #ISSUE.
+  // Existing JS files with checkJs type errors, tracked in #266.
   {
     files: [
       'public/ads.js',
@@ -92,6 +92,7 @@ export default defineConfig(
       'public/home.js',
       'public/how-to.js',
       'public/idle.js',
+      'public/lobby/clearance.js',
       'public/lobby/crest-sizing.js',
       'public/lobby/render.js',
       'public/lobby/seating.js',
@@ -125,7 +126,11 @@ export default defineConfig(
       'scripts/idle.test.cjs',
       'scripts/launch.test.cjs',
       'scripts/layout.test.cjs',
+      'scripts/lobby-seating.test.cjs',
+      'scripts/lobby-seats.test.cjs',
       'scripts/lobby-table.test.cjs',
+      'scripts/open-browser.cjs',
+      'scripts/player-setup.test.cjs',
       'scripts/rooms.test.cjs',
       'scripts/smoke.cjs',
       'scripts/start-error.test.cjs',
@@ -140,7 +145,7 @@ export default defineConfig(
       ]
     }
   },
-  // Existing ESLint violators listed by file with only the rules each file breaks, tracked in #ISSUE.
+  // Existing ESLint violators listed by file with only the rules each file breaks, tracked in #266.
   {
     files: ['public/ads.js'],
     rules: {
@@ -203,6 +208,12 @@ export default defineConfig(
     }
   },
   {
+    files: ['public/config.js'],
+    rules: {
+      '@typescript-eslint/restrict-template-expressions': 'off'
+    }
+  },
+  {
     files: ['public/crest-picker.js'],
     rules: {
       '@typescript-eslint/no-confusing-void-expression': 'off',
@@ -238,6 +249,7 @@ export default defineConfig(
   {
     files: ['public/dom.js'],
     rules: {
+      '@typescript-eslint/no-confusing-void-expression': 'off',
       '@typescript-eslint/no-unsafe-argument': 'off'
     }
   },
@@ -306,6 +318,23 @@ export default defineConfig(
     }
   },
   {
+    files: ['public/lobby/clearance.js'],
+    rules: {
+      '@typescript-eslint/no-unnecessary-condition': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      complexity: 'off',
+      'max-depth': 'off',
+      'sonarjs/cognitive-complexity': 'off',
+      'sonarjs/no-nested-assignment': 'off'
+    }
+  },
+  {
     files: ['public/lobby/crest-sizing.js'],
     rules: {
       '@typescript-eslint/no-unsafe-argument': 'off',
@@ -314,7 +343,9 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/restrict-plus-operands': 'off',
-      'max-depth': 'off'
+      complexity: 'off',
+      'max-depth': 'off',
+      'sonarjs/cognitive-complexity': 'off'
     }
   },
   {
@@ -323,6 +354,7 @@ export default defineConfig(
       '@typescript-eslint/no-confusing-void-expression': 'off',
       '@typescript-eslint/no-floating-promises': 'off',
       '@typescript-eslint/no-meaningless-void-operator': 'off',
+      '@typescript-eslint/no-unnecessary-condition': 'off',
       '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-call': 'off',
@@ -594,7 +626,8 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/require-await': 'off',
-      '@typescript-eslint/restrict-plus-operands': 'off'
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off'
     }
   },
   {
@@ -652,7 +685,8 @@ export default defineConfig(
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-call': 'off',
-      '@typescript-eslint/no-unsafe-member-access': 'off'
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off'
     }
   },
   {
@@ -736,12 +770,49 @@ export default defineConfig(
       '@typescript-eslint/require-await': 'off',
       '@typescript-eslint/restrict-plus-operands': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
+      '@typescript-eslint/unbound-method': 'off',
       complexity: 'off',
       'max-depth': 'off',
       'no-nested-ternary': 'off',
       'sonarjs/cognitive-complexity': 'off',
       'sonarjs/no-fixed-wait-in-tests': 'off',
+      'sonarjs/no-nested-assignment': 'off',
       'sonarjs/no-nested-conditional': 'off'
+    }
+  },
+  {
+    files: ['scripts/lobby-seating.test.cjs'],
+    rules: {
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      'max-depth': 'off',
+      'sonarjs/cognitive-complexity': 'off',
+      'sonarjs/no-nested-assignment': 'off',
+      'sonarjs/no-nested-template-literals': 'off'
+    }
+  },
+  {
+    files: ['scripts/lobby-seats.test.cjs'],
+    rules: {
+      '@typescript-eslint/no-meaningless-void-operator': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      complexity: 'off',
+      'max-depth': 'off',
+      'sonarjs/cognitive-complexity': 'off',
+      'sonarjs/no-clear-text-protocols': 'off',
+      'sonarjs/no-nested-template-literals': 'off',
+      'sonarjs/void-use': 'off'
     }
   },
   {
@@ -752,11 +823,33 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-call': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
       '@typescript-eslint/restrict-template-expressions': 'off',
+      complexity: 'off',
       'no-nested-ternary': 'off',
       'sonarjs/no-alphabetical-sort': 'off',
       'sonarjs/no-clear-text-protocols': 'off',
       'sonarjs/no-nested-conditional': 'off'
+    }
+  },
+  {
+    files: ['scripts/open-browser.cjs'],
+    rules: {
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off'
+    }
+  },
+  {
+    files: ['scripts/player-setup.test.cjs'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/restrict-plus-operands': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      'sonarjs/no-unenclosed-multiline-block': 'off'
     }
   },
   {

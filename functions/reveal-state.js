@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 // Every asynchronous write belongs to one reveal attempt. A reset, deletion, or another
 // attempt invalidates it, including clips that finish after the readiness deadline.
 async function updateReveal(gameRef, revealId, update) {

@@ -1,5 +1,6 @@
 overrides:
   uuid: ^11.1.1
+  websocket-driver: ^0.8.3
 allowBuilds:
   "@firebase/util": true
   protobufjs: true

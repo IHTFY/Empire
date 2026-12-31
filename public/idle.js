@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 // Pauses the decorative loops (the flowing lava, the home logo's float and halo, the button
 // sheen) after 15 seconds without input and while the tab is hidden, so an idle page stops
 // repainting. The loops resume on the next input or when the tab is visible again.

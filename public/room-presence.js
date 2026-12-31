@@ -1,4 +1,4 @@
-// @ts-nocheck -- existing strict-lint exception, tracked in #ISSUE
+// @ts-nocheck -- existing strict-lint exception, tracked in #266
 import { readStored } from './storage.js';
 import { AWAY_AFTER_MS } from './config.js';
 
