@@ -551,7 +551,7 @@ test('a reset still finishes when writes in the room use up the retries', async 
     let writes = 0;
     const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)),
       transaction: update => writes++ % 2 ? Promise.reject(new Error('maxretry')) : ref.transaction(update) });
-    const wait = resolve => { setImmediate(resolve); };
+    const wait = resolve => { setImmediate(() => resolve()); };
     const h = harness({}, {}, { database: { ref: target => wrap(store.ref(target)) }, setTimeout: wait });
     await change(h, 'resetting');
     assert.deepEqual([store.data.games.room.state, store.data.games.room.users], ['waiting', undefined]);
