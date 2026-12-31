@@ -178,6 +178,32 @@ test('Offline time and the remove button follow the server clock on a phone with
   }
 });
 
+test('Someone watching sees no remove buttons, which only work for players in the room', testLimit, async t => {
+  const page = await openLobby(t);
+  const buttons = keys => page.evaluate(seated => {
+    window.seat(seated);
+    window.room.users.bot = { real: 'Bot', clan: 'Bot', fakeBadge: true };
+    window.room.presence.quinn = { online: false, lastSeen: Date.now() - 11 * 60000 };
+    window.lobby.render();
+    return ['bot', 'quinn'].map(key => !window.lobby.getRows().get(key).x.hidden);
+  }, keys);
+  assert.deepEqual(await buttons(['sage', 'quinn']), [true, true]);
+  assert.deepEqual(await buttons(['quinn', 'riley']), [false, false]);
+});
+
+test('Someone watching sees no Undo button, which only works for players in the room', testLimit, async t => {
+  const page = await openLobby(t);
+  const undoShown = keys => page.evaluate(seated => {
+    window.seat(seated);
+    window.room.locked = true;
+    window.room.captures = { riley: { leader: 'quinn', via: 'riley' } };
+    window.lobby.render();
+    return !window.lobby.getRows().get('riley').cap.hidden;
+  }, keys);
+  assert.equal(await undoShown(['sage', 'quinn', 'riley']), true);
+  assert.equal(await undoShown(['quinn', 'riley']), false);
+});
+
 test('A released player loses the capture flash, and a played flash does not replay when a view is shown again', testLimit, async t => {
   const page = await openLobby(t);
   const flags = () => page.evaluate(() => {

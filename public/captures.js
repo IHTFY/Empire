@@ -46,10 +46,12 @@ function cleanDeparture(room, captures, key) {
   }));
 }
 
-// key leaves the room, writing rest (their own entries). Their records go first, while key is
-// still a member; removing yourself is never refused.
+// key leaves the room, writing rest (their own entries). The records of key and their followers
+// go first, while key is still a member; removing yourself is never refused. The server takes key
+// out of other empires' undo history, since the rules can't tell who is about to leave.
 export async function writeLeave(room, captures, key, rest) {
-  await cleanDeparture(room, captures, key);
+  const freed = Object.entries(captures).filter(([id, c]) => id === key || (c && c.leader === key));
+  await cleanDeparture(room, Object.fromEntries(freed), key);
   await room.update(rest);
 }
 

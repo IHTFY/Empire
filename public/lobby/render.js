@@ -116,7 +116,7 @@ export function createLobby({ getRoom, getUid, ui, serverNow, isRevealing, remov
       key, bot, you, offline, away, leader,
       captured: Boolean(leader),
       claimed: Boolean(claim),
-      direct: Boolean(leader) && room.captures[key].via === key,
+      direct: Boolean(leader) && room.captures[key].via === key && Boolean(room.users[getUid()]),
       size: leader || empires.size[key] < 2 ? 0 : empires.size[key],
       capturable: room.locked && !bot && !leader && Boolean(room.users[getUid()]),
       name: user.real,
@@ -124,7 +124,7 @@ export function createLobby({ getRoom, getUid, ui, serverNow, isRevealing, remov
       color: bot ? '#2B3170' : offline ? '#3A3E63' : colorFor(key),
       crest,
       crestKey: crest ? crestString(crest) : '',
-      removable: !you && (bot || (offline && serverNow() - seen.lastSeen > OFFLINE_KICK_MS))
+      removable: !you && Boolean(room.users[getUid()]) && (bot || (offline && serverNow() - seen.lastSeen > OFFLINE_KICK_MS))
     };
   }
 

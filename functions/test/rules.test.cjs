@@ -117,6 +117,17 @@ test('only members can manage bots or remove offline players', async () => {
   await alice.ref('games/players').update({ 'users/bob': null, 'secrets/bob': null });
 });
 
+test('no secret can be added for a bot once the room is being reset or ended', async () => {
+  const key = botKey(3);
+  const users = { alice: player('Alice'), [key]: { real: 'Bot', clan: 'Bot', fakeBadge: true } };
+  await Promise.all(['resetting', 'deleting'].map(async state => {
+    await seed(`bot-secret-${state}`, { state, users });
+    await assert.rejects(alice.ref(`games/bot-secret-${state}/secrets/${key}`).set('robot'), /permission/i);
+  }));
+  await seed('bot-secret-waiting', { users });
+  await alice.ref(`games/bot-secret-waiting/secrets/${key}`).set('robot');
+});
+
 test('the bot flag only sits on bot keys, so no member can mark a player as a bot', async () => {
   const bot = { real: 'Cara', clan: 'Cara', fakeBadge: true };
   await seed('flag-other');
@@ -445,6 +456,8 @@ test('cleaning a departed player out of the undo history changes nothing else', 
   await refusesAll('cleanup', {
     'dropping someone else who is still here': ['fay', { 'captures/cap': { leader: 'mal', via: 'dan', back: 'cap' } }],
     'dropping several still here at once': ['ben', { 'captures/cap': { leader: 'mal', via: 'cap' } }],
+    'dropping yourself while staying': ['ben', { 'captures/cap': { leader: 'mal', via: 'dan', back: 'cap' } }],
+    'dropping yourself, the newest, while staying': ['dan', { 'captures/cap': { leader: 'mal', via: 'ben', back: 'cap' } }],
     'dropping yourself and changing the leader': ['ben', { 'captures/cap': { leader: 'eve', via: 'dan', back: 'cap' } }]
   });
   const { users: { ben, dan, ...rest } } = deep;
@@ -535,7 +548,11 @@ test('removing a player who came back online leaves their empire as it was', asy
 
 test('leaving or removing an intermediary keeps nested Undo writes valid without changing consent', async () => {
   const { capturePlan, writeLeave, writeRemoval, releasePlan } = await import('../../public/captures.js');
+  const { harness } = require('./support/functions.cjs');
   const cara = client('cara', 'cara-departure');
+  const app = initializeApp({ projectId: namespace, databaseURL: `https://${namespace}.firebaseio.com` }, 'rules-departure');
+  apps.push(app);
+  const server = harness({}, {}, { database: getDatabase(app) });
   await Promise.all(['leave', 'remove'].map(async action => {
     const id = `chain-${action}`;
     await seed(id, {
@@ -550,8 +567,10 @@ test('leaving or removing an intermediary keeps nested Undo writes valid without
     await cara.ref(`games/${id}`).update(capturePlan(await read('captures'), 'cara', 'dan'));
     const known = await read('captures');
     const rest = { 'users/bob': null, 'secrets/bob': null };
-    if (action === 'leave') await writeLeave(bobCaptures.ref(`games/${id}`), known, 'bob', { ...rest, 'presence/bob': null });
-    else await writeRemoval(room, known, 'bob', rest);
+    if (action === 'leave') {
+      await writeLeave(bobCaptures.ref(`games/${id}`), known, 'bob', { ...rest, 'presence/bob': null });
+      await server.exports.roomEmptied(server.snapshot(player('Bob')), { params: { gameId: id, userId: 'bob' } });
+    } else await writeRemoval(room, known, 'bob', rest);
     assert.equal(await read('users/bob'), null);
     assert.deepEqual(await read('captures/alice'), { leader: 'dan', via: 'cara', back: 'alice' });
     const update = releasePlan(await read('captures'), 'cara', await read('users'));
@@ -580,6 +599,32 @@ test('Undo filters a departed via from legacy history before submitting to the r
   await assert.rejects(room.update({ 'captures/cara': null, 'captures/alice': { leader: 'cara', via: 'bob', back: 'alice' } }), /permission/i);
   await room.update(releasePlan(captures, 'cara', users));
   assert.deepEqual((await room.child('captures').once('value')).val(), { alice: { leader: 'cara', via: 'alice' } });
+});
+
+test('Undo works for a captive whose only earlier empire has left, before the server tidies up', async () => {
+  const { releasePlan } = await import('../../public/captures.js');
+  const users = Object.fromEntries(['alice', 'cara', 'dan', 'eve'].map(id => [id, player(id)]));
+  // Bob, whose empire Eve came from, has just left.
+  const captures = { cara: { leader: 'dan', via: 'cara' }, eve: { leader: 'dan', via: 'cara', back: 'bob' } };
+  await seed('undo-departed', { locked: true, users, captures });
+  const room = alice.ref('games/undo-departed');
+  const read = async () => (await room.child('captures').once('value')).val();
+  const update = releasePlan(captures, 'cara', users);
+  assert.deepEqual(update, { 'captures/cara': null, 'captures/eve': { leader: 'cara', via: 'eve' } });
+  await room.update(update);
+  assert.deepEqual(await read(), { eve: { leader: 'cara', via: 'eve' } });
+  // While Bob is in the room, that would drop him from the history, so it is refused.
+  await seed('undo-present', { locked: true, users: { ...users, bob: player('Bob') }, captures });
+  await assert.rejects(alice.ref('games/undo-present').update(update), /permission/i);
+  // Nor may the same step send Eve to someone else.
+  await seed('undo-elsewhere', { locked: true, users, captures });
+  await assert.rejects(alice.ref('games/undo-elsewhere').update({ 'captures/cara': null, 'captures/eve': { leader: 'alice', via: 'eve' } }), /permission/i);
+});
+
+test('a secret name cannot be stored where the room can read it', async () => {
+  await seed('open-secret');
+  await assert.rejects(alice.ref('games/open-secret/users/alice/fake').set('pear'), /permission/i);
+  await assert.rejects(outsider.ref('games/open-secret').update({ 'users/outsider': { ...player('Guest'), fake: 'pear' } }), /permission/i);
 });
 
 for (const scenario of [

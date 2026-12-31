@@ -1,5 +1,5 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #266
-const { db } = require('./firebase');
+const { db, functions, ServerValue } = require('./firebase');
 const { VOICE, VOICE_DIR } = require('./voice');
 
 const IDLE_MS = 12 * 60 * 60 * 1000;
@@ -11,10 +11,51 @@ const MAX_PLAYERS = 30; // players and bots together; keep in sync with public/c
 // when its last player has left.
 const ROUND_KEYS = ['users', 'full', 'secrets', 'names', 'startedAt', 'revealEndsAt', 'roundId', 'revealId', 'nameOwners', 'replay', 'locked', 'voice', 'eliminated', 'captures', 'claims'];
 
+// Firebase refuses a write that would start more than 1,000 function runs. Removing a seat starts
+// one (roomEmptied), and clearing a secret starts two (prepareVoice, revealRemoved).
+const REMOVE_AT_ONCE = 300;
+const batches = ids => Array.from({ length: Math.ceil(ids.length / REMOVE_AT_ONCE) },
+  (_, i) => ids.slice(i * REMOVE_AT_ONCE, (i + 1) * REMOVE_AT_ONCE));
+const clearing = ids => Object.fromEntries(ids.map(id => [id, null]));
+const count = entries => Object.keys(entries || {}).length;
+// Whether clearing this room in one write would start too many.
+const oversized = game => count(game.users) + 2 * count(game.secrets) > 3 * REMOVE_AT_ONCE;
+
+// A crowd writing at once can make a transaction run out of retries, so it gets more runs, waiting
+// longer before each (15.5 s in all).
+const RETRY_MS = [500, 1000, 2000, 4000, 8000];
+async function retried(run, tries = 0) {
+  try {
+    return await run();
+  } catch (err) {
+    if (err.message !== 'maxretry' || tries === RETRY_MS.length) throw err;
+    await new Promise(resolve => setTimeout(resolve, RETRY_MS[tries]));
+    return retried(run, tries + 1);
+  }
+}
+
+// Clears players and secrets, one batch of each per write, until the room is small enough to clear
+// in one. Every write checks the state again, so a repeated or delayed trigger never touches the
+// round that opened after the reset.
+async function clearCrowd(room) {
+  let crowded = false;
+  await retried(() => room.transaction(game => {
+    crowded = false;
+    // Ask the server to retry an empty local cache before checking the room.
+    if (game === null) return null;
+    if (!['resetting', 'deleting'].includes(game.state) || !oversized(game)) return undefined;
+    crowded = true;
+    const [users, secrets] = ['users', 'secrets'].map(key =>
+      Object.fromEntries(Object.entries(game[key] || {}).slice(REMOVE_AT_ONCE)));
+    return { ...game, users, secrets };
+  }));
+  if (crowded) await clearCrowd(room);
+}
+
 function openNextRound(game) {
   for (const key of ROUND_KEYS) delete game[key];
   game.state = 'waiting';
-  game.activeAt = Date.now();
+  game.activeAt = ServerValue.TIMESTAMP;
   return game;
 }
 
@@ -27,13 +68,13 @@ async function roomState(change, context) {
     // Clients cannot return to waiting after their membership is cleared. Finish the reset
     // here, and ignore a delayed trigger if the room has already moved on.
     const room = db.ref(`games/${context.params.gameId}`);
-    await room.once('value');
-    await room.transaction(game => {
+    await clearCrowd(room);
+    await retried(() => room.transaction(game => {
       // Ask the server to retry an empty local cache before checking the room state.
       if (game === null) return null;
       if (!game || game.state !== 'resetting') return undefined;
       return openNextRound(game);
-    });
+    }));
   }
   if (after === 'deleting' && before !== 'deleting') {
     // A page that sees End removes the room and frees its name, but the last member may have
@@ -91,23 +132,27 @@ function cleanDepartures(game) {
 const BOT_KEY = /^-[-0-9A-Za-z_]{19}$/;
 const isBot = (id, user) => user.fakeBadge === true && BOT_KEY.test(id);
 
-// Only members can reset a room, and nobody can join one whose names were revealed, so a
-// revealed room that its last player leaves would stay stuck, holding its name, until the
-// sweep. Open the next round instead. Bots don't count as players.
+const hasPlayers = users => Object.entries(users || {}).some(([id, user]) => user && !isBot(id, user));
+// Nobody new can join once the names were revealed or while every seat is taken.
+const isClosed = game => game.locked === true || count(game.users) >= MAX_PLAYERS;
+
+// Only members can reset a room, so a room that nobody can join would stay stuck, holding its
+// name, until the sweep once its last player leaves. Open the next round instead. Bots don't
+// count as players.
 async function roomEmptied(snapshot, context) {
   const room = db.ref(`games/${context.params.gameId}`);
-  if ((await room.child('locked').once('value')).val() !== true) return null;
-  const hasPlayers = users => Object.entries(users || {}).some(([id, user]) => user && !isBot(id, user));
-  const [users, captures, claims] = await Promise.all(['users', 'captures', 'claims'].map(key => room.child(key).once('value')));
-  const known = { users: users.val(), captures: captures.val(), claims: claims.val() };
-  if (hasPlayers(known.users) && !cleanDepartures(known)) return null;
-  await room.transaction(game => {
+  const keys = ['locked', 'users', 'captures', 'claims'];
+  const values = await Promise.all(keys.map(key => room.child(key).once('value')));
+  const known = Object.fromEntries(keys.map((key, i) => [key, values[i].val()]));
+  if (!isClosed(known) || (hasPlayers(known.users) && !cleanDepartures(known))) return null;
+  await retried(() => room.transaction(game => {
     // Ask the server to retry an empty local cache before checking the room.
     if (game === null) return null;
-    if (!game || game.locked !== true || game.state === 'resetting' || game.state === 'deleting') return undefined;
+    if (!game || !isClosed(game) || game.state === 'resetting' || game.state === 'deleting') return undefined;
     if (hasPlayers(game.users)) return cleanDepartures(game) ? game : undefined;
-    return openNextRound(game);
-  });
+    // roomState finishes the reset of a room too big to clear in this write.
+    return oversized(game) ? { ...game, state: 'resetting' } : openNextRound(game);
+  }));
   return null;
 }
 
@@ -127,15 +172,10 @@ async function roomSeats(change, context) {
   const added = Object.keys(after).filter(id => !before[id]).sort().reverse();
   if (over <= 0 || added.length === 0) return null;
   const bots = added.filter(id => isBot(id, after[id]));
-  await removeLate(room, [...bots, ...added.filter(id => !bots.includes(id))], over);
+  const late = [...bots, ...added.filter(id => !bots.includes(id))];
+  await removeLate({ room, writtenAt: Date.parse(context.timestamp) }, late, over);
   return null;
 }
-
-// Firebase refuses a write that would start more than 1,000 function runs. Removing a seat starts
-// one (roomEmptied), and clearing a secret starts two (prepareVoice, revealRemoved).
-const REMOVE_AT_ONCE = 300;
-const batches = ids => Array.from({ length: Math.ceil(ids.length / REMOVE_AT_ONCE) },
-  (_, i) => ids.slice(i * REMOVE_AT_ONCE, (i + 1) * REMOVE_AT_ONCE));
 
 // Someone can leave and the round can start at any moment. Start refuses a room over the limit and
 // nobody joins after it, so removing only while the room is still over never touches a started
@@ -143,40 +183,39 @@ const batches = ids => Array.from({ length: Math.ceil(ids.length / REMOVE_AT_ONC
 // secrets are cleared whatever else fails, or a crowd of them would make the reset too big for
 // Firebase. A player's secret stays until the reset: nobody can read it, and clearing it could take
 // the new one of a player who has joined again.
-async function removeLate(room, late, over) {
+async function removeLate(roster, late, over) {
+  const { room } = roster;
   const removed = [];
   const removing = batches(late).reduce(async (previous, batch) => {
     await previous;
-    if (removed.length < over) removed.push(...await removeBatch(room, batch, over - removed.length));
+    if (removed.length < over) removed.push(...await removeBatch(roster, batch, over - removed.length));
   }, Promise.resolve());
   const [seats] = await Promise.allSettled([removing]);
-  const secrets = await Promise.allSettled(batches(removed.filter(id => BOT_KEY.test(id)))
-    .map(bots => room.child('secrets').update(Object.fromEntries(bots.map(id => [id, null])))));
+  // A bot can be back under the same key by now, after a reset. Its secret is a new one.
+  const seated = (await room.child('users').once('value')).val() || {};
+  const secrets = await Promise.allSettled(batches(removed.filter(id => BOT_KEY.test(id) && !seated[id]))
+    .map(bots => room.child('secrets').update(clearing(bots))));
   const failed = [seats, ...secrets].find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
 }
 
-// Returns the players it removed. A crowd joining at once can make the transaction run out of
-// retries, so it gets a few more runs.
-async function removeBatch(room, batch, over, tries = 5) {
+// Returns the players it removed: none once the room was reset after the write that added them,
+// since anyone in it now has joined again.
+const removeBatch = ({ room, writtenAt }, batch, over) => retried(async () => {
   let removed = [];
-  try {
-    await room.child('users').transaction(users => {
-      removed = [];
-      // Ask the server to retry an empty local cache before counting the players.
-      if (users === null) return null;
-      const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS);
-      removed = batch.filter(id => users[id]).slice(0, Math.max(0, extra));
-      if (removed.length === 0) return undefined;
-      removed.forEach(id => { delete users[id]; });
-      return users;
-    });
-  } catch (err) {
-    if (err.message !== 'maxretry' || tries === 0) throw err;
-    return removeBatch(room, batch, over, tries - 1);
-  }
+  if ((await room.child('activeAt').once('value')).val() > writtenAt) return removed;
+  await room.child('users').transaction(users => {
+    removed = [];
+    // Ask the server to retry an empty local cache before counting the players.
+    if (users === null) return null;
+    const extra = Math.min(over, Object.keys(users).length - MAX_PLAYERS);
+    removed = batch.filter(id => users[id]).slice(0, Math.max(0, extra));
+    if (removed.length === 0) return undefined;
+    removed.forEach(id => { delete users[id]; });
+    return users;
+  });
   return removed;
-}
+});
 
 // Someone can join or leave between reading the roster and writing the flag, so read both again
 // after each write until they agree. If they never do, leave the flag off: the next join runs this
@@ -266,7 +305,12 @@ async function sweepAbandonedRooms(skipId) {
   if (Object.keys(updates).length > 0) {
     await db.ref().update(updates);
   }
-  await Promise.all(candidates.map(id => deleteIfStillIdle(id, seen[id], now)));
+  // One room that can't be deleted doesn't stop the others.
+  const results = await Promise.allSettled(candidates.map(id => deleteIfStillIdle(id, seen[id], now)));
+  const failed = results.filter(result => result.status === 'rejected');
+  if (failed.length > 0) {
+    functions.logger.warn(`Sweep: ${failed.length} of ${results.length} rooms could not be deleted`, failed[0].reason?.message);
+  }
 }
 
 // 'live' (someone is connected), 'unknown' (no timestamps yet), 'idle' (past the threshold)
@@ -291,15 +335,26 @@ function deleteIfStillIdle(id, seenAt, now) {
 // Remove a room if it still qualifies inside the transaction that removes it, then free its
 // name only if that deletion happened and the name still points at this room.
 async function deleteRoom(id, qualifies) {
+  const room = db.ref(`games/${id}`);
   let deleted = null;
-  await db.ref(`games/${id}`).transaction(game => {
+  let crowded = false;
+  await retried(() => room.transaction(game => {
     deleted = null;
+    crowded = false;
     // An empty local cache is retried against the server; a missing room needs no change.
     if (!game) return game;
     if (!qualifies(game)) return undefined;
+    // Too big to remove in this write: mark it as ending, so nobody joins while it is cleared.
+    crowded = oversized(game);
+    if (crowded) return { ...game, state: 'deleting' };
     deleted = game;
     return null;
-  });
+  }));
+  if (crowded) {
+    await clearCrowd(room);
+    await deleteRoom(id, game => game.state === 'deleting');
+    return;
+  }
   if (!deleted) return;
   const { name, pass } = deleted;
   if (name && pass) {
