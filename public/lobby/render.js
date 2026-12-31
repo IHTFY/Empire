@@ -124,7 +124,7 @@ export function createLobby({ getRoom, getUid, ui, serverNow, isRevealing, remov
       color: bot ? '#2B3170' : offline ? '#3A3E63' : colorFor(key),
       crest,
       crestKey: crest ? crestString(crest) : '',
-      removable: !you && (bot || (offline && serverNow() - seen.lastSeen > OFFLINE_KICK_MS))
+      removable: !you && Boolean(room.users[getUid()]) && (bot || (offline && serverNow() - seen.lastSeen > OFFLINE_KICK_MS))
     };
   }
 

@@ -67,7 +67,7 @@ async function flashNames(data, context) {
     reuseVoice = Boolean(names && game.voice);
     if (!names) {
       const entries = Object.keys(game.users)
-        .map(key => ({ key, name: game.secrets?.[key] || game.users[key].fake }))
+        .map(key => ({ key, name: game.secrets?.[key] }))
         .filter(entry => typeof entry.name === 'string' && entry.name.length > 0);
       if (entries.length < 2) {
         failure = new functions.https.HttpsError('failed-precondition', 'You need at least 2 players to start.');

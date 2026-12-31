@@ -1,5 +1,5 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #266
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { db, functions, emulated, applicationDefault } = require('./firebase');
 const { updateReveal } = require('./reveal-state');
 
@@ -50,6 +50,15 @@ async function spend(counter, limit, chars) {
   return result.committed;
 }
 
+// Charge every counter, or none: a refusal gives back what the counters before it took.
+async function spendAll([first, ...rest], chars) {
+  if (!first) return true;
+  if (!await spend(...first, chars)) return false;
+  if (await spendAll(rest, chars)) return true;
+  await db.ref(first[0]).transaction(used => (used > chars ? used - chars : null));
+  return false;
+}
+
 // The counters a recording is charged to, each with its limit. `uid` is the player who set the
 // name, or whoever pressed Start for a name that was not recorded by then.
 function countersFor({ uid, gameId }) {
@@ -83,13 +92,14 @@ async function recording(text, payer, polls = RECORD_MS / RECORD_POLL_MS) {
   }
   // Checked before marking the word, so a request past its limit holds nobody else up.
   const chars = Math.max(text.length, MIN_CHARS);
-  const [player, room, month] = countersFor(payer);
-  if (!await canSpend([player, room, month], chars)) return null;
+  const counters = countersFor(payer);
+  if (!await canSpend(counters, chars)) return null;
   // Mark the word as being recorded. A request that finds the mark waits for that recording
   // instead of paying for the same word again.
+  const id = randomUUID();
   const claim = await cached.transaction(entry => {
     if (typeof entry === 'string' || entry?.until > Date.now()) return undefined;
-    return { until: Date.now() + RECORD_MS };
+    return { id, until: Date.now() + RECORD_MS };
   });
   if (!claim.committed) {
     if (polls <= 0) return null;
@@ -100,11 +110,11 @@ async function recording(text, payer, polls = RECORD_MS / RECORD_POLL_MS) {
   try {
     // Requests made at the same moment can all pass the check above; these transactions decide.
     // A recording that then fails stays charged, because Google may have counted it.
-    const paid = await spend(...player, chars) && await spend(...room, chars) && await spend(...month, chars);
-    if (paid) audio = await synthesize(text);
+    if (await spendAll(counters, chars)) audio = await synthesize(text);
   } finally {
-    // Without a recording this clears the mark, so the next request can try.
-    await cached.set(audio);
+    // Without a recording this clears the mark, so the next request can try. If the mark ran out
+    // and another request has taken over the word, that one's mark or recording stays.
+    await cached.transaction(entry => (entry === null || entry.id === id ? audio : undefined));
   }
   if (audio) await used.set(Date.now());
   return audio;

@@ -233,7 +233,8 @@ const rosterWrite = (h, { add = {}, remove = [] }) => {
   Object.entries(add).forEach(([id, user]) => { users[id] = user; secrets[id] = 'otter'; });
   remove.forEach(id => { delete users[id]; delete secrets[id]; });
   const after = h.snapshot(structuredClone(users));
-  return () => h.exports.roomSeats({ before, after }, { params: { gameId: 'room' } });
+  const timestamp = new Date().toISOString();
+  return () => h.exports.roomSeats({ before, after }, { params: { gameId: 'room' }, timestamp });
 };
 const joins = (h, ...ids) => ids.map(id => rosterWrite(h, { add: { [id]: { real: id } } }));
 const bot = i => ({ [botKey(i)]: { real: `Bot ${i}`, fakeBadge: true } });
@@ -368,13 +369,14 @@ test('writes that never stop elsewhere in the room cannot keep the limit from be
   assert.equal(h.data.games.room.full, true);
 });
 
-// Changes how the transaction that removes late players runs.
-const removing = (users, transact) => {
+// Changes how the transaction that removes late players runs. Waits pass at once.
+const removing = (users, transact, waits = []) => {
+  const wait = (resolve, ms) => { waits.push(ms); setImmediate(() => resolve()); };
   const store = harness({ games: { room: { ...seated(users), secrets: Object.fromEntries(Object.keys(users).map(id => [id, `${id}-name`])) } } },
     { recording: async () => null });
   const wrap = (ref, name) => ({ ...ref, child: key => wrap(ref.child(key), key),
     transaction: change => name === 'users' ? transact(() => ref.transaction(change), store) : ref.transaction(change) });
-  return { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } }), data: store.data };
+  return { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) }, setTimeout: wait }), data: store.data };
 };
 const begin = store => store.exports.flashNames({ text: 'room' }, { auth: { uid: 'player0' } });
 
@@ -433,9 +435,12 @@ test('a late player is still removed when a crowd of joins uses up the retries',
   // It gives up in the end, and other errors are not retried.
   await Promise.all([['maxretry', 6], ['disconnect', 1]].map(async ([message, expected]) => {
     let runs = 0;
-    const failing = removing(roster(30), () => { runs++; return Promise.reject(new Error(message)); });
+    const waits = [];
+    const failing = removing(roster(30), () => { runs++; return Promise.reject(new Error(message)); }, waits);
     await assert.rejects(joins(failing, 'lee')[0](), new RegExp(message));
     assert.equal(runs, expected);
+    // Long enough in all for a crowd to finish joining, and within the function's 60 seconds.
+    assert.deepEqual(waits, message === 'maxretry' ? [500, 1000, 2000, 4000, 8000] : []);
   }));
 });
 
@@ -463,4 +468,109 @@ test('a reset empties a full room', async () => {
   await h.exports.roomState({ before: h.snapshot('playing'), after: h.snapshot('resetting') }, { params: { gameId: 'room' } });
   assert.equal(h.data.games.room.users, undefined);
   assert.equal(h.data.games.room.full, undefined);
+});
+
+test('a removal left over from an earlier round leaves the next round alone', async () => {
+  const h = harness({ games: { room: seated(roster(30)) } });
+  const [late] = joins(h, 'lee');
+  // The room is reset, and as many join again before the removal runs.
+  h.data.games.room = seated({ ...roster(30), lee: { real: 'Lee' } }, { activeAt: Date.now() + 1 });
+  await late();
+  assert.ok(h.data.games.room.users.lee);
+  assert.equal(ids(h.data.games.room).length, 31);
+});
+
+test('a bot added again under the same key keeps its new secret', async () => {
+  const h = removing(roster(30), async (remove, store) => {
+    const result = await remove();
+    // A reset, then a new bot under the old key, before the secrets are cleared.
+    store.data.games.room = seated(bot(0));
+    store.data.games.room.secrets[botKey(0)] = 'plum';
+    return result;
+  });
+  await rosterWrite(h, { add: bot(0) })();
+  assert.equal(h.data.games.room.secrets[botKey(0)], 'plum');
+});
+
+const leave = h => h.exports.roomEmptied(h.snapshot({ real: 'Alice' }), { params: { gameId: 'room', userId: 'alice' } });
+
+test('a full waiting room left with only bots opens the next round', async () => {
+  const h = harness({ games: { room: seated(roster(0, 30), { full: true, name: 'room' }) } });
+  await leave(h);
+  const { room } = h.data.games;
+  assert.deepEqual([room.state, room.name, room.users, room.secrets, room.full], ['waiting', 'room', undefined, undefined, undefined]);
+  // With a seat free, or a player still there, the room stays as it is.
+  await Promise.all([roster(0, 29), roster(1, 29)].map(async users => {
+    const other = harness({ games: { room: seated(users) } });
+    const before = structuredClone(other.data);
+    await leave(other);
+    assert.deepEqual(other.data, before);
+  }));
+});
+
+// Refuses, as Firebase does, a write that would start more than 1,000 functions: one for each
+// player removed and two for each secret cleared.
+const limited = initial => {
+  const store = harness(initial);
+  const removed = (before, after) => Object.keys(before || {}).filter(id => !after?.[id]).length;
+  const read = () => structuredClone(store.data.games || {});
+  const started = (before, after) => Object.entries(before).reduce((sum, [id, room]) =>
+    sum + removed(room.users, after[id]?.users) + 2 * removed(room.secrets, after[id]?.secrets), 0);
+  const guard = method => async change => {
+    const before = read();
+    const result = method(change); // the write is made before this returns
+    if (started(before, read()) <= 1000) return result;
+    store.data.games = before;
+    throw new Error('TRIGGER_PAYLOAD_TOO_LARGE');
+  };
+  const wrap = ref => ({ ...ref, child: key => wrap(ref.child(key)),
+    set: guard(ref.set), update: guard(ref.update), transaction: guard(ref.transaction) });
+  return { ...harness({}, {}, { database: { ref: target => wrap(store.ref(target)) } }), data: store.data };
+};
+const crowdedRoom = extra => seated(roster(1, 500), { name: 'room', pass: 'ABCDEF', ...extra });
+const change = (h, state) => h.exports.roomState({ before: h.snapshot('waiting'), after: h.snapshot(state) }, { params: { gameId: 'room' } });
+
+test('a room with hundreds of bots or leftover secrets can be reset and ended', async () => {
+  const leftovers = { ...crowdedRoom({ state: 'resetting' }), users: roster(2) };
+  await Promise.all([crowdedRoom({ state: 'resetting' }), leftovers].map(async room => {
+    const h = limited({ games: { room } });
+    await change(h, 'resetting');
+    const { state, users, secrets, name } = h.data.games.room;
+    assert.deepEqual([state, users, secrets, name], ['waiting', undefined, undefined, 'room']);
+  }));
+  const ended = limited({ games: { room: crowdedRoom({ state: 'deleting' }) }, roomNames: { room: { ABCDEF: 'room' } } });
+  await change(ended, 'deleting');
+  assert.equal(ended.data.games.room, undefined);
+  assert.equal(ended.data.roomNames.room.ABCDEF, undefined);
+});
+
+test('a crowded room that has moved on is not cleared by a delayed reset', async () => {
+  const h = limited({ games: { room: crowdedRoom() } });
+  const before = structuredClone(h.data);
+  await change(h, 'resetting');
+  assert.deepEqual(h.data, before);
+});
+
+test('a crowded room left with only bots is handed to the reset', async () => {
+  const h = limited({ games: { room: seated(roster(0, 500), { locked: true }) } });
+  await leave(h);
+  assert.equal(h.data.games.room.state, 'resetting');
+  await change(h, 'resetting');
+  assert.deepEqual([h.data.games.room.state, h.data.games.room.users], ['waiting', undefined]);
+});
+
+test('the sweep removes a crowded room, and one that fails does not stop it', async () => {
+  const store = limited({ games: { stuck: crowdedRoom({ createdAt: 1 }), room: crowdedRoom({ createdAt: 1 }), small: seated(roster(2), { createdAt: 1 }) }, roomNames: { room: { ABCDEF: 'room' } } });
+  await store.exports.dailySweep();
+  assert.equal(Object.keys(store.data.games).length, 0);
+  const base = harness({ games: { stuck: { createdAt: 1 }, room: { createdAt: 1, name: 'room', pass: 'ABCDEF' } }, roomNames: { room: { ABCDEF: 'room' } } });
+  const slow = () => new Promise(resolve => { setTimeout(resolve, 5); });
+  const database = { ref: target => {
+    const ref = base.ref(target);
+    if (target === 'games/stuck') return { ...ref, transaction: () => Promise.reject(new Error('disconnect')) };
+    return target === 'games/room' ? { ...ref, transaction: fn => slow().then(() => ref.transaction(fn)) } : ref;
+  } };
+  await harness({}, {}, { database }).exports.dailySweep();
+  assert.deepEqual(Object.keys(base.data.games), ['stuck']);
+  assert.equal(base.data.roomNames.room.ABCDEF, undefined);
 });

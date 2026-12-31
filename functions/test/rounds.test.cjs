@@ -123,3 +123,11 @@ test('a bot announcement delayed by recording cannot resurrect reset data', asyn
   await remove;
   assert.equal(h.data.games.room.eliminated, undefined);
 });
+
+test('a secret in the player entry, where the room can read it, is never revealed', async () => {
+  const room = game();
+  room.users.cara = { real: 'Cara', fake: 'plum' };
+  const h = harness({ games: { room } }, { recordNames: () => ({ ready: Promise.resolve({}), done: Promise.resolve() }) });
+  await start(h);
+  assert.deepEqual([...h.data.games.room.names].sort(), ['apple', 'otter']);
+});

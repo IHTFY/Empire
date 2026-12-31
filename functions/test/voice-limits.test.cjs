@@ -135,6 +135,18 @@ test('a recording refused by one limit is not charged to the others', async () =
   assert.equal(v.data.meta.spent[DAY].players.alice, 24);
 });
 
+test('two recordings at once with room for one charge only the one that is made', async () => {
+  const before = ROOM_CHARS - 24;
+  const v = voice({ meta: { spent: { [DAY]: { players: { bob: 100 }, rooms: { room: before } } }, tts: { [MONTH]: 500 } } });
+  await Promise.all([v.save(word(1), { by: 'alice' }), v.save(word(2), { by: 'bob' })]);
+  assert.equal(v.paid.length, 1);
+  const { players, rooms } = v.data.meta.spent[DAY];
+  assert.equal(rooms.room, ROOM_CHARS);
+  assert.equal((players.alice || 0) + players.bob, 100 + 24);
+  assert.ok(players.bob >= 100, 'what was spent before stays charged');
+  assert.equal(v.data.meta.tts[MONTH], 500 + 24);
+});
+
 test('players past their limit neither wait nor hold up someone who is not', async () => {
   const v = voice({ meta: { spent: { [DAY]: { players: { mallory: PLAYER_CHARS } } } } });
   const refused = Array.from({ length: 80 }, () => v.save('otter'));
@@ -168,6 +180,20 @@ test('a failed recording leaves the word free for the next request', async () =>
   });
   await assert.rejects(v.voice.recording('otter', { uid: 'alice', gameId: 'room' }), /Speech is down/);
   assert.equal(await v.voice.recording('otter', { uid: 'alice', gameId: 'room' }), 'clip:otter');
+});
+
+test('a recording that fails after its time ran out leaves the one that replaced it', async () => {
+  let fail;
+  const v = voice({}, text => fail ? `clip:${text}` : new Promise((_, reject) => { fail = reject; }));
+  const slow = v.voice.recording('otter', { uid: 'alice', gameId: 'room' });
+  await inTurn(10, () => new Promise(setImmediate));
+  assert.deepEqual(v.paid, ['otter']);
+  v.setTime(`${DAY}T18:00:16Z`);
+  assert.equal(await v.voice.recording('otter', { uid: 'bob', gameId: 'room' }), 'clip:otter');
+  fail(new Error('Speech is down'));
+  await assert.rejects(slow, /Speech is down/);
+  assert.equal(await v.voice.recording('otter', { uid: 'cara', gameId: 'room' }), 'clip:otter');
+  assert.equal(v.paid.length, 2, 'the word was paid for again');
 });
 
 test('a recording that never finished is tried again', async () => {
