@@ -59,7 +59,7 @@
             // Your own secret, a new fake player's secret (written together with the fake),
             // or cleanup of a secret whose player is being removed in the same update. A secret
             // is only kept for a player in the room.
-            ".write": "auth != null && (($userId === auth.uid && (!newData.exists() || (data.parent().parent().child('state').val() === 'waiting' && data.parent().parent().child('locked').val() !== true))) || (data.parent().parent().child('users').child(auth.uid).exists() && newData.exists() && !data.exists() && newData.parent().parent().child('users').child($userId).child('fakeBadge').val() === true && $userId.matches(/^-[-0-9A-Za-z_]{19}$/) && data.parent().parent().child('locked').val() !== true) || (!newData.exists() && !newData.parent().parent().child('users').child($userId).exists()))",
+            ".write": "auth != null && (($userId === auth.uid && (!newData.exists() || (data.parent().parent().child('state').val() === 'waiting' && data.parent().parent().child('locked').val() !== true))) || (data.parent().parent().child('users').child(auth.uid).exists() && newData.exists() && !data.exists() && newData.parent().parent().child('users').child($userId).child('fakeBadge').val() === true && $userId.matches(/^-[-0-9A-Za-z_]{19}$/) && data.parent().parent().child('state').val() === 'waiting' && data.parent().parent().child('locked').val() !== true) || (!newData.exists() && !newData.parent().parent().child('users').child($userId).exists()))",
             ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24 && newData.parent().parent().child('users').child($userId).exists()"
           }
         },

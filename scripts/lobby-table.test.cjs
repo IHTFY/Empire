@@ -191,6 +191,19 @@ test('Someone watching sees no remove buttons, which only work for players in th
   assert.deepEqual(await buttons(['quinn', 'riley']), [false, false]);
 });
 
+test('Someone watching sees no Undo button, which only works for players in the room', testLimit, async t => {
+  const page = await openLobby(t);
+  const undoShown = keys => page.evaluate(seated => {
+    window.seat(seated);
+    window.room.locked = true;
+    window.room.captures = { riley: { leader: 'quinn', via: 'riley' } };
+    window.lobby.render();
+    return !window.lobby.getRows().get('riley').cap.hidden;
+  }, keys);
+  assert.equal(await undoShown(['sage', 'quinn', 'riley']), true);
+  assert.equal(await undoShown(['quinn', 'riley']), false);
+});
+
 test('A released player loses the capture flash, and a played flash does not replay when a view is shown again', testLimit, async t => {
   const page = await openLobby(t);
   const flags = () => page.evaluate(() => {

@@ -117,6 +117,17 @@ test('only members can manage bots or remove offline players', async () => {
   await alice.ref('games/players').update({ 'users/bob': null, 'secrets/bob': null });
 });
 
+test('no secret can be added for a bot once the room is being reset or ended', async () => {
+  const key = botKey(3);
+  const users = { alice: player('Alice'), [key]: { real: 'Bot', clan: 'Bot', fakeBadge: true } };
+  await Promise.all(['resetting', 'deleting'].map(async state => {
+    await seed(`bot-secret-${state}`, { state, users });
+    await assert.rejects(alice.ref(`games/bot-secret-${state}/secrets/${key}`).set('robot'), /permission/i);
+  }));
+  await seed('bot-secret-waiting', { users });
+  await alice.ref(`games/bot-secret-waiting/secrets/${key}`).set('robot');
+});
+
 test('the bot flag only sits on bot keys, so no member can mark a player as a bot', async () => {
   const bot = { real: 'Cara', clan: 'Cara', fakeBadge: true };
   await seed('flag-other');

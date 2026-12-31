@@ -1,5 +1,5 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #266
-const { db, functions } = require('./firebase');
+const { db, functions, ServerValue } = require('./firebase');
 const { VOICE, VOICE_DIR } = require('./voice');
 
 const IDLE_MS = 12 * 60 * 60 * 1000;
@@ -21,19 +21,28 @@ const count = entries => Object.keys(entries || {}).length;
 // Whether clearing this room in one write would start too many.
 const oversized = game => count(game.users) + 2 * count(game.secrets) > 3 * REMOVE_AT_ONCE;
 
-// Clears the players and secrets of a room too big to clear in one write. Only for a room being
-// reset or ended: nobody can join one, so nothing new is lost between the writes.
+// Clears players and secrets, one batch of each per write, until the room is small enough to clear
+// in one. Every write checks the state again, so a repeated or delayed trigger never touches the
+// round that opened after the reset.
 async function clearCrowd(room) {
-  const game = (await room.once('value')).val();
-  if (!game || !['resetting', 'deleting'].includes(game.state) || !oversized(game)) return;
-  const writes = ['secrets', 'users'].flatMap(key => batches(Object.keys(game[key] || {})).map(ids => [key, ids]));
-  await writes.reduce((previous, [key, ids]) => previous.then(() => room.child(key).update(clearing(ids))), Promise.resolve());
+  let crowded = false;
+  await room.transaction(game => {
+    crowded = false;
+    // Ask the server to retry an empty local cache before checking the room.
+    if (game === null) return null;
+    if (!['resetting', 'deleting'].includes(game.state) || !oversized(game)) return undefined;
+    crowded = true;
+    const [users, secrets] = ['users', 'secrets'].map(key =>
+      Object.fromEntries(Object.entries(game[key] || {}).slice(REMOVE_AT_ONCE)));
+    return { ...game, users, secrets };
+  });
+  if (crowded) await clearCrowd(room);
 }
 
 function openNextRound(game) {
   for (const key of ROUND_KEYS) delete game[key];
   game.state = 'waiting';
-  game.activeAt = Date.now();
+  game.activeAt = ServerValue.TIMESTAMP;
   return game;
 }
 

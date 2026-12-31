@@ -551,6 +551,25 @@ test('a crowded room that has moved on is not cleared by a delayed reset', async
   assert.deepEqual(h.data, before);
 });
 
+test('a reset delivered twice leaves the next round alone, however late the second one writes', async () => {
+  const h = harness({ games: { room: crowdedRoom({ state: 'resetting' }) } });
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  const held = ref => {
+    const late = method => async change => { await released; return ref[method](change); };
+    return { ...ref, child: key => held(ref.child(key)), update: late('update'), transaction: late('transaction') };
+  };
+  const repeated = harness({}, {}, { database: { ref: target => held(h.ref(target)) } });
+  const second = change(repeated, 'resetting');
+  await change(h, 'resetting');
+  // Everyone joins again before the second run writes anything.
+  Object.assign(h.data.games.room, seated(roster(1, 500)));
+  const before = structuredClone(h.data);
+  release();
+  await second;
+  assert.deepEqual(h.data, before);
+});
+
 test('a crowded room left with only bots is handed to the reset', async () => {
   const h = limited({ games: { room: seated(roster(0, 500), { locked: true }) } });
   await leave(h);
