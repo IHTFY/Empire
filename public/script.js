@@ -103,6 +103,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setup = createPlayerSetup({ db, getRoom, getUid, ui, crestPicker, savePresenceName: rooms.savePresenceName });
   lobby = createLobby({
     getRoom, getUid, ui,
+    serverNow: () => reveal.serverNow(),
     isRevealing: () => reveal.isRevealing(),
     removePlayer: rooms.removePlayer,
     removeWatcher: rooms.removeWatcher,

@@ -373,6 +373,7 @@ export function createReveal({ db, flashNames, getRoom, getUid, audio, ui, refre
     cancel: () => { revealRun++; },
     cancelAnnouncements,
     isRevealing: () => revealing,
+    serverNow,
     resetAnnouncements,
     rememberBots,
     observeEliminated,
