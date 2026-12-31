@@ -48,7 +48,7 @@ test('Every game screen contains its panels and scrolls only inside them', longT
     initializeFullscreen({ toast: message => window.messages.push(message) });
     window.fitRevealText = fitRevealText;
     window.room = { id: 'layout', state: 'waiting', users: {}, presence: {} };
-    window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, serverNow: () => Date.now(), isRevealing: () => false });
     document.querySelectorAll('.room-name').forEach(el => el.textContent = 'Silver Senate');
     document.querySelector('#roomPassRow').hidden = false;
     document.querySelector('#roomPassText').textContent = 'ABCDEF';

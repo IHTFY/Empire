@@ -28,8 +28,9 @@ async function openLobby(t) {
   await page.evaluate(async () => {
     const { createLobby } = await import('/lobby/render.js');
     document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
+    window.serverOffset = 0;
     window.room = { id: 'table', state: 'waiting', users: {}, presence: {} };
-    window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'sage', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'sage', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, serverNow: () => Date.now() + window.serverOffset, isRevealing: () => false });
     window.seat = keys => {
       const names = { sage: 'Sage', quinn: 'Quinn', riley: 'Riley' };
       window.room.users = Object.fromEntries(keys.map(key => [key, { real: names[key], clan: names[key] }]));
@@ -155,6 +156,25 @@ test('Capture and remove buttons travel with their avatar while the view morphs'
   assert.equal(result.mid.clickable, 0);
   assert.deepEqual(result.end, { realCapHidden: false, realXHidden: false, layerCaps: 0, layerXs: 0, clickable: result.end.clickable });
   assert.ok(result.end.clickable > 0);
+});
+
+test('Offline time and the remove button follow the server clock on a phone with a wrong clock', testLimit, async t => {
+  const page = await openLobby(t);
+  const read = (offsetMinutes, offlineMinutes) => page.evaluate(([offset, offline]) => {
+    const minute = 60000;
+    window.serverOffset = offset * minute;
+    window.seat(['sage', 'quinn']);
+    window.room.presence.quinn = { online: false, lastSeen: Date.now() + window.serverOffset - offline * minute };
+    window.lobby.render();
+    const row = window.lobby.getRows().get('quinn');
+    return { removable: !row.x.hidden, status: row.el.querySelector('.row-status').textContent };
+  }, [offsetMinutes, offlineMinutes]);
+
+  // The phone is an hour behind, then an hour ahead of the server.
+  for (const offset of [60, -60]) {
+    assert.deepEqual(await read(offset, 11), { removable: true, status: 'Offline · 11m ago' });
+    assert.deepEqual(await read(offset, 9), { removable: false, status: 'Offline · 9m ago' });
+  }
 });
 
 test('A released player loses the capture flash, and a played flash does not replay when a view is shown again', testLimit, async t => {

@@ -39,7 +39,7 @@ test('Seats never overlap each other and stay inside the table, however many pla
       const { createLobby } = await import('/lobby/render.js');
       document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
       window.room = { id: 'many', state: 'waiting', users: {}, presence: {} };
-      window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+      window.lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, serverNow: () => Date.now(), isRevealing: () => false });
       window.populate = (n, { locked, bots }) => {
         window.room.locked = locked;
         window.room.captures = {};
@@ -110,7 +110,7 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
     const { createLobby } = await import('/lobby/render.js');
     document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
     window.room = { id: 'hit', state: 'waiting', locked: true, host: 'p0', users: {}, presence: {}, captures: {} };
-    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, serverNow: () => Date.now(), isRevealing: () => false });
     const intercepted = [];
     const counts = {};
     for (const count of [27, 30]) {
@@ -157,7 +157,7 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
       presence: { p0: { online: true }, p1: { online: true }, p2: { online: true }, p3: { online: true } },
       captures: {}
     };
-    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p2', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p2', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, serverNow: () => Date.now(), isRevealing: () => false });
     lobby.render();
     for (const victim of ['p0', 'p1', 'p3']) {
       window.room.captures[victim] = { leader: 'p2', via: victim };
@@ -186,7 +186,7 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
     const { createLobby } = await import('/lobby/render.js');
     document.querySelectorAll('.screen').forEach(el => el.hidden = el.id !== 'lobbyScreen');
     window.room = { id: 'flip', state: 'waiting', locked: false, users: {}, presence: {}, captures: {} };
-    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, isRevealing: () => false });
+    const lobby = createLobby({ getRoom: () => window.room, getUid: () => 'p0', ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} }, serverNow: () => Date.now(), isRevealing: () => false });
     const prevSide = new Map();
     let flips = 0;
     const animatedTopFlips = [];
@@ -259,6 +259,7 @@ test('Visible seat buttons are never intercepted by a neighboring button hit are
     const lobby = createLobby({
       getRoom: () => window.room, getUid: () => 'p0',
       ui: { rollNumber: (el, n) => el.textContent = n, toast: () => {} },
+      serverNow: () => Date.now(),
       isRevealing: () => false,
       removePlayer(key, done) { kicked.push(key); done(); }
     });
