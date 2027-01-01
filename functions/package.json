@@ -18,17 +18,17 @@
   "main": "index.js",
   "dependencies": {
     "@google-cloud/functions-framework": "^5.0.5",
-    "firebase-admin": "^14.5.1",
-    "firebase-functions": "^7.4.0"
+    "firebase-admin": "^14.7.0",
+    "firebase-functions": "^7.4.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-promise": "^7.3.0",
     "eslint-plugin-sonarjs": "4.2.3",
-    "globals": "^17.14.0",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0"
+    "globals": "^17.15.1",
+    "typescript": "7.1.2",
+    "typescript-eslint": "8.79.0"
   },
   "private": true
 }
