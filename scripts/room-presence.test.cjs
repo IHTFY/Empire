@@ -34,6 +34,7 @@ async function presenceHarness() {
   /** @type {Record<string, unknown> | null} */
   let onDisconnectPatch = null;
   let onDisconnectCanceled = 0;
+  let failNextUpdate = false;
   /** @type {Record<string, unknown>[]} */
   const updatePatches = [];
   /** @type {Record<string, unknown>[]} */
@@ -97,6 +98,10 @@ async function presenceHarness() {
         /** @param {Record<string, unknown>} patch */
         async update(patch) {
           await waitGate('update', path, patch);
+          if (failNextUpdate) {
+            failNextUpdate = false;
+            throw new Error('PERMISSION_DENIED');
+          }
           updatePatches.push(structuredClone(patch));
           applyPatch(patch);
         },
@@ -185,6 +190,9 @@ async function presenceHarness() {
     pause,
     emitConnected,
     simulateDisconnect,
+    rejectNextUpdate() {
+      failNextUpdate = true;
+    },
     connectionKeys: () => [...connections.keys()].sort((a, b) => a.localeCompare(b)),
     get onDisconnectCanceled() {
       return onDisconnectCanceled;
@@ -251,7 +259,7 @@ nodeTest.test('stopPresence during a reconnect race cleans up both the earlier a
   assert.deepEqual(h.connectionKeys(), []);
 });
 
-nodeTest.test('cleanup and disconnect patches omit version so deleted rooms are never recreated', async () => {
+nodeTest.test('disconnect hooks keep version: 2 while cleanup patches omit version', async () => {
   const h = await presenceHarness();
   h.presence.start();
 
@@ -263,9 +271,29 @@ nodeTest.test('cleanup and disconnect patches omit version so deleted rooms are 
   await first;
   await h.presence.stop();
 
-  for (const patch of h.disconnectPatches) assert.equal('version' in patch, false);
-  // Only the two init patches (which carry name) include version: 2; cleanup patches must omit it.
+  assert.equal(h.disconnectPatches.length, 2);
+  for (const patch of h.disconnectPatches) assert.equal(patch.version, 2);
+  // Only the two init patches (which carry name) include version: 2; cleanup patches omit it.
   const cleanupPatches = h.updatePatches.filter((patch) => !('name' in patch));
   assert.ok(cleanupPatches.length >= 2);
   for (const patch of cleanupPatches) assert.equal('version' in patch, false);
+});
+
+nodeTest.test('stopPresence still cancels onDisconnect when the cleanup update rejects', async () => {
+  const h = await presenceHarness();
+  h.presence.start();
+  await h.emitConnected(true);
+  assert.deepEqual(h.connectionKeys(), ['c1']);
+
+  const logged = [];
+  const origError = console.error;
+  console.error = (...args) => logged.push(args);
+  try {
+    h.rejectNextUpdate();
+    await h.presence.stop();
+  } finally {
+    console.error = origError;
+  }
+  assert.equal(h.onDisconnectCanceled, 1);
+  assert.equal(logged.length, 1);
 });
