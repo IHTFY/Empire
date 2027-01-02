@@ -312,6 +312,19 @@ test('presence connections hold only connection entries', async () => {
   assert.deepEqual((await ref.child('connections').once('value')).val(), { tab: { away: false, name: 'Alice' } });
 });
 
+test('presence cleanup without version updates an existing v2 entry and cannot recreate a missing one', async () => {
+  await seed('presence-cleanup');
+  const ref = alice.ref('games/presence-cleanup/presence/alice');
+  await ref.update({ version: 2, name: 'Alice', lastSeen: Date.now(), 'connections/c1': { away: false, name: 'Alice' } });
+  await ref.update({ 'connections/c1': null, lastSeen: Date.now() });
+  const cleaned = await (await request('games/presence-cleanup/presence/alice', 'GET')).json();
+  assert.equal(cleaned.version, 2);
+  assert.equal(cleaned.connections, undefined);
+  await request('games/presence-cleanup/presence/alice', 'DELETE', undefined, true);
+  await assert.rejects(ref.update({ 'connections/c1': null, lastSeen: Date.now() }), /permission/i);
+  assert.equal(await (await request('games/presence-cleanup/presence/alice', 'GET')).json(), null);
+});
+
 test('members capture humans into an uncaptured leader\'s empire after the reveal', async () => {
   await seed('capture', { locked: true, users: { alice: player('Alice'), bob: player('Bob'), cara: player('Cara'), bot: { ...player('Bot'), fakeBadge: true } } });
   const bob = bobCaptures;
